@@ -79,3 +79,42 @@ class PlayerResponse(PlayerBase):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+# Bid schemas
+class BidBlockSchema(BaseModel):
+    """Single price block in a multi-block bid."""
+    quantity_mw: float  # MW
+    price_eur_per_mwh: float  # €/MWh
+
+
+class BidSubmitSchema(BaseModel):
+    """Submit a new bid or modify existing bid."""
+    game_id: int
+    generator_id: int
+    market_type: str  # "day_ahead", "intraday" (future)
+    delivery_hour: int  # 1-24
+    blocks: List[BidBlockSchema]
+
+
+class BidResponse(BaseModel):
+    """Bid response with full details."""
+    id: int
+    game_id: int
+    player_id: int
+    generator_id: int
+    market_type: str
+    delivery_start: int
+    delivery_end: int
+    status: str  # "active", "cancelled", "accepted", "rejected", "partially_filled"
+    accepted_quantity: Optional[float] = None
+    submitted_at: datetime
+
+    # Computed properties
+    @property
+    def bid_blocks_list(self) -> List[dict]:
+        """Return deserialized bid blocks."""
+        # This will be handled by the Bid model's bid_blocks_list property
+        return []
+
+    model_config = {"from_attributes": True}

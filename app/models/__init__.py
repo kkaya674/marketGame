@@ -11,6 +11,7 @@ from app.models.bid import Bid
 from app.models.market_result import MarketResult
 from app.models.contract import Contract
 from app.models.event import Event
+from app.models.transaction import Transaction
 
 __all__ = [
     "User",
@@ -24,4 +25,5 @@ __all__ = [
     "MarketResult",
     "Contract",
     "Event",
+    "Transaction",
 ]

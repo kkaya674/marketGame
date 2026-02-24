@@ -36,6 +36,7 @@ class Game(Base):
     )
     contracts = relationship("Contract", back_populates="game", cascade="all, delete-orphan")
     events = relationship("Event", back_populates="game", cascade="all, delete-orphan")
+    transactions = relationship("Transaction", back_populates="game", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<Game(id={self.id}, name='{self.name}', status='{self.status}', turn={self.current_turn}/{self.max_turns})>"

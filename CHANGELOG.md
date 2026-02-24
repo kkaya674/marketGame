@@ -5,6 +5,101 @@ All notable changes to the Electricity Market Simulation Game project will be do
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-02-24
+
+### Added
+
+#### Basic Market Engine MVP (Milestones 2-6)
+
+##### Market Clearing & Financial Settlement (M2-M3)
+- **BidService** (73 lines): Multi-block bidding system with validation
+  - Support for multi-block bids with hourly granularity
+  - Validation rules: capacity limits, price ranges (€0-500), minimum block size (1 MW), max 10 blocks per bid
+  - Bid lifecycle management: submit, cancel, modify
+  
+- **DemandService** (19 lines): Stochastic demand generation
+  - Normal distribution N(0,0.10) with ±20% bounds
+  - Hour-by-hour demand variation from forecast
+  
+- **MarketClearingService** (53 lines): Merit order market clearing
+  - Greedy dispatch algorithm sorted by bid price ascending
+  - Clearing price determination from marginal bid
+  - Multi-hour market clearing orchestration
+  
+- **SettlementService** (50 lines): Financial position calculation
+  - Revenue calculation (qty × MCP)
+  - Variable cost calculation (qty × marginal_cost)
+  - Fixed cost allocation (€100/unit/turn)
+  - Startup cost accounting
+  - Bankruptcy detection and player elimination
+  - Complete transaction audit trail
+
+##### Turn Advancement & Maintenance (M4)
+- **TurnService** (94 lines): Game state machine orchestration
+  - Turn advancement workflow: demand → clearing → settlement → maintenance
+  - Stochastic maintenance events with realistic probability:
+    - Coal/Gas: 7.5%, duration 2-1 turns
+    - Nuclear: 5.5%, duration 3 turns
+    - Wind: 3.5%, duration 1 turn
+  - Fixed cost calculation and event recording
+  - Error handling for edge cases (e.g., no bids in hour)
+
+##### Market Analytics & Visualization (M5)
+- **AnalyticsService** (273 lines): Comprehensive market data aggregation
+  - `get_market_clearing_results()`: MCP, demand, generation by hour
+  - `get_merit_order_curve()`: Sorted bid stack with cumulative quantities
+  - `get_price_history()`: Time-series of clearing prices (configurable look-back)
+  - `get_player_performance()`: Cash balance, revenue, costs, profit, market share, acceptance rate per player
+  - `get_leaderboard()`: Rank players by cash balance, profit, or market share
+  - `get_system_statistics()`: System-wide energy traded, avg MCP, demand fulfillment %, turns cleared
+  
+- **API Endpoints** (12 total implemented):
+  - Market routes: `/api/v1/market/bids` (submit/list/cancel/modify), `/api/v1/market/clearing_results`, `/api/v1/market/merit_order`
+  - Analytics routes: `/api/v1/analytics/system_stats`, `/api/v1/analytics/player_performance`, `/api/v1/analytics/price_history`, `/api/v1/analytics/leaderboard`
+
+##### AI Opponents & Bidding Strategies (M6)
+- **AIService** (200+ lines): Autonomous player creation and strategy implementation
+  - Four bidding strategies with economic rationale:
+    - **Conservative**: Bid at marginal_cost × 1.20 with full capacity (100%)
+    - **Aggressive**: Bid at marginal_cost × 1.05 with 80% capacity
+    - **Balanced**: Bid at forecast_price ± 10% (adaptive) with 90% capacity
+    - **Greedy**: Bid just below forecast price (3% discount) with 75% capacity
+  - Price randomization (±5% noise) for realistic market behavior
+  - Price bounds enforcement (no bidding below break-even)
+  - Demand forecast knowledge (aggregate forecast, not perfect hour-by-hour)
+  - 24-hour bid submission orchestration per turn
+
+### Infrastructure
+
+- **Test Coverage**: 40 passing tests across 6 service modules
+  - M1 (Bid Submission): 7 tests
+  - M2 (Market Clearing): 7 tests
+  - M3 (Financial Settlement): 4 tests
+  - M4 (Turn Advancement): 7 tests
+  - M5 (Analytics): 7 tests
+  - M6 (AI Opponents): 8 tests
+  - Total: 100% pass rate (40/40)
+  
+- **Test-Driven Development**: All new features implemented following TDD (Red-Green-Refactor)
+- **API Framework**: Full FastAPI integration with typed responses
+- **Database**: SQLAlchemy ORM with 13 domain models
+- **Math Libraries**: NumPy for stochastic calculations
+
+### Fixed
+
+- Load model field validation (removed invalid parameters)
+- Event creation with severity field enforcement
+- Market clearing with empty bid sets (graceful fallback)
+- Merit order curve JSON parsing and cumulative calculation
+- Player constraint enforcement (unique game_id + user_id combination)
+- Bid capacity validation with stochastic quantity generation
+
+### Documentation
+
+- Comprehensive docstrings for all service methods
+- Test fixtures with realistic game scenarios
+- API endpoint type hints and validation
+
 ## [0.1.0] - 2026-02-24
 
 ### Added

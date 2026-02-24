@@ -30,6 +30,7 @@ class Player(Base):
     generators = relationship("Generator", back_populates="player", cascade="all, delete-orphan")
     bids = relationship("Bid", back_populates="player", cascade="all, delete-orphan")
     contracts = relationship("Contract", back_populates="player", cascade="all, delete-orphan")
+    transactions = relationship("Transaction", back_populates="player", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<Player(id={self.id}, company='{self.company_name}', role='{self.role}', balance=€{self.cash_balance:,.2f})>"
