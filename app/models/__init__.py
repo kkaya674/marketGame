@@ -12,6 +12,7 @@ from app.models.market_result import MarketResult
 from app.models.contract import Contract
 from app.models.event import Event
 from app.models.transaction import Transaction
+from app.models.power_flow_result import PowerFlowResult
 
 __all__ = [
     "User",
@@ -26,4 +27,5 @@ __all__ = [
     "Contract",
     "Event",
     "Transaction",
+    "PowerFlowResult",
 ]
