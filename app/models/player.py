@@ -1,5 +1,6 @@
 """Player model for game participants."""
-from sqlalchemy import Column, Integer, String, Float, ForeignKey, UniqueConstraint
+from datetime import datetime
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, UniqueConstraint, DateTime
 from sqlalchemy.orm import relationship
 
 from app.db.database import Base
@@ -22,6 +23,7 @@ class Player(Base):
     cash_balance = Column(Float, nullable=False, default=1000000.0)  # €1M starting capital
     cumulative_profit = Column(Float, nullable=False, default=0.0)
     strategy = Column(String(50), nullable=True)  # For AI players
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
     
     # Relationships
     game = relationship("Game", back_populates="players")

@@ -17,6 +17,10 @@
 |------|--------|
 | 2026-02-24 | Initial plan created |
 | 2026-02-24 | Implementation started - FastAPI + JWT tokens approved |
+| 2026-02-24 | ✅ Milestone 1 complete: Project structure & dependencies |
+| 2026-02-24 | ✅ Milestone 2 complete: Database architecture (11 models) |
+| 2026-02-24 | ✅ Milestone 3 complete: Authentication system with JWT |
+| 2026-02-24 | ✅ Milestone 4 complete: API Framework (game management + stubs) |
 
 ---
 
