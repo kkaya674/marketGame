@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.config.settings import settings
+from app.routes import auth
 
 # Create FastAPI application
 app = FastAPI(
@@ -23,6 +24,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Include routers
+app.include_router(auth.router)
 
 
 @app.get("/")

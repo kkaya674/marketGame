@@ -1,0 +1,34 @@
+"""Player model for game participants."""
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, UniqueConstraint
+from sqlalchemy.orm import relationship
+
+from app.db.database import Base
+
+
+class Player(Base):
+    """Player model - links users to games with their portfolio."""
+    
+    __tablename__ = "players"
+    __table_args__ = (
+        UniqueConstraint('game_id', 'user_id', name='uq_game_user'),
+    )
+    
+    id = Column(Integer, primary_key=True, index=True)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    company_name = Column(String(100), nullable=False)
+    role = Column(String(20), nullable=False)
+    # Roles: genco, retailer, trader, tso
+    cash_balance = Column(Float, nullable=False, default=1000000.0)  # €1M starting capital
+    cumulative_profit = Column(Float, nullable=False, default=0.0)
+    strategy = Column(String(50), nullable=True)  # For AI players
+    
+    # Relationships
+    game = relationship("Game", back_populates="players")
+    user = relationship("User", back_populates="players")
+    generators = relationship("Generator", back_populates="player", cascade="all, delete-orphan")
+    bids = relationship("Bid", back_populates="player", cascade="all, delete-orphan")
+    contracts = relationship("Contract", back_populates="player", cascade="all, delete-orphan")
+    
+    def __repr__(self):
+        return f"<Player(id={self.id}, company='{self.company_name}', role='{self.role}', balance=€{self.cash_balance:,.2f})>"

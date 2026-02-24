@@ -6,6 +6,11 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db.database import Base, get_db
+# Import all models to ensure tables are created
+from app.models import (
+    User, Game, Player, Bus, Line, Generator,
+    Load, Bid, MarketResult, Contract, Event
+)
 
 
 # Test database URL - in-memory SQLite
