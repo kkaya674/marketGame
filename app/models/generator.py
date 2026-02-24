@@ -1,4 +1,5 @@
 """Generator model for power plants."""
+
 from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -8,9 +9,9 @@ from app.db.database import Base
 
 class Generator(Base):
     """Generator model - represents power generation assets."""
-    
+
     __tablename__ = "generators"
-    
+
     id = Column(Integer, primary_key=True, index=True)
     game_id = Column(Integer, ForeignKey("games.id"), nullable=False, index=True)
     player_id = Column(Integer, ForeignKey("players.id"), nullable=False, index=True)
@@ -32,12 +33,12 @@ class Generator(Base):
     capex = Column(Float, nullable=True)  # €
     expected_lifetime = Column(Integer, nullable=True)  # turns
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    
+
     # Relationships
     game = relationship("Game", back_populates="generators")
     player = relationship("Player", back_populates="generators")
     bus = relationship("Bus", back_populates="generators")
     bids = relationship("Bid", back_populates="generator", cascade="all, delete-orphan")
-    
+
     def __repr__(self):
         return f"<Generator(id={self.id}, name='{self.name}', type='{self.gen_type}', capacity={self.capacity_mw}MW)>"

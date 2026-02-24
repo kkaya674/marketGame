@@ -1,4 +1,5 @@
 """Pydantic schemas for API request/response validation."""
+
 from pydantic import BaseModel, EmailStr
 from typing import Optional, List
 from datetime import datetime
@@ -18,7 +19,7 @@ class UserCreate(UserBase):
 class UserResponse(UserBase):
     id: int
     created_at: datetime
-    
+
     model_config = {"from_attributes": True}
 
 
@@ -55,8 +56,8 @@ class GameResponse(BaseModel):
     status: str  # "setup", "in_progress", "completed"
     created_by: int
     created_at: datetime
-    players: Optional[List['PlayerResponse']] = []
-    
+    players: Optional[List["PlayerResponse"]] = []
+
     model_config = {"from_attributes": True}
 
 
@@ -76,6 +77,5 @@ class PlayerResponse(PlayerBase):
     user_id: int
     cash_balance: float
     created_at: datetime
-    
-    model_config = {"from_attributes": True}
 
+    model_config = {"from_attributes": True}

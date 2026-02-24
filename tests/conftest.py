@@ -1,4 +1,5 @@
 """Test configuration and fixtures."""
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -6,12 +7,21 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db.database import Base, get_db
+
 # Import all models to ensure tables are created
 from app.models import (
-    User, Game, Player, Bus, Line, Generator,
-    Load, Bid, MarketResult, Contract, Event
+    User,
+    Game,
+    Player,
+    Bus,
+    Line,
+    Generator,
+    Load,
+    Bid,
+    MarketResult,
+    Contract,
+    Event,
 )
-
 
 # Test database URL - in-memory SQLite
 SQLALCHEMY_DATABASE_URL = "sqlite:///:memory:"
@@ -42,13 +52,13 @@ def test_db():
 def test_client(test_db):
     """Create a test client with database override."""
     from main import app
-    
+
     def override_get_db():
         try:
             yield test_db
         finally:
             test_db.close()
-    
+
     app.dependency_overrides[get_db] = override_get_db
     client = TestClient(app)
     yield client
@@ -59,12 +69,12 @@ def test_client(test_db):
 def test_admin_user(test_db):
     """Create an admin user for testing."""
     from app.utils.security import hash_password
-    
+
     user = User(
         username="admin_test",
         email="admin@test.com",
         hashed_password=hash_password("admin123"),
-        role="admin"
+        role="admin",
     )
     test_db.add(user)
     test_db.commit()
@@ -76,12 +86,9 @@ def test_admin_user(test_db):
 def test_gm_user(test_db):
     """Create a game master user for testing."""
     from app.utils.security import hash_password
-    
+
     user = User(
-        username="gm_test",
-        email="gm@test.com",
-        hashed_password=hash_password("gm123"),
-        role="gm"
+        username="gm_test", email="gm@test.com", hashed_password=hash_password("gm123"), role="gm"
     )
     test_db.add(user)
     test_db.commit()
@@ -93,12 +100,12 @@ def test_gm_user(test_db):
 def test_player_user(test_db):
     """Create a player user for testing."""
     from app.utils.security import hash_password
-    
+
     user = User(
         username="player_test",
         email="player@test.com",
         hashed_password=hash_password("player123"),
-        role="genco"
+        role="genco",
     )
     test_db.add(user)
     test_db.commit()
@@ -110,11 +117,7 @@ def test_player_user(test_db):
 def auth_headers_admin(test_client, test_admin_user):
     """Get authentication headers for admin user."""
     response = test_client.post(
-        "/api/v1/auth/login",
-        data={
-            "username": "admin_test",
-            "password": "admin123"
-        }
+        "/api/v1/auth/login", data={"username": "admin_test", "password": "admin123"}
     )
     token = response.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
@@ -124,11 +127,7 @@ def auth_headers_admin(test_client, test_admin_user):
 def auth_headers_gm(test_client, test_gm_user):
     """Get authentication headers for game master user."""
     response = test_client.post(
-        "/api/v1/auth/login",
-        data={
-            "username": "gm_test",
-            "password": "gm123"
-        }
+        "/api/v1/auth/login", data={"username": "gm_test", "password": "gm123"}
     )
     token = response.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
@@ -138,11 +137,7 @@ def auth_headers_gm(test_client, test_gm_user):
 def auth_headers_player(test_client, test_player_user):
     """Get authentication headers for player user."""
     response = test_client.post(
-        "/api/v1/auth/login",
-        data={
-            "username": "player_test",
-            "password": "player123"
-        }
+        "/api/v1/auth/login", data={"username": "player_test", "password": "player123"}
     )
     token = response.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
@@ -156,7 +151,7 @@ def game_id(test_db, test_admin_user):
         max_turns=24,
         current_turn=0,
         status="setup",
-        created_by=test_admin_user.id
+        created_by=test_admin_user.id,
     )
     test_db.add(game)
     test_db.commit()

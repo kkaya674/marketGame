@@ -1,4 +1,5 @@
 """Player model for game participants."""
+
 from datetime import datetime
 from sqlalchemy import Column, Integer, String, Float, ForeignKey, UniqueConstraint, DateTime
 from sqlalchemy.orm import relationship
@@ -8,12 +9,10 @@ from app.db.database import Base
 
 class Player(Base):
     """Player model - links users to games with their portfolio."""
-    
+
     __tablename__ = "players"
-    __table_args__ = (
-        UniqueConstraint('game_id', 'user_id', name='uq_game_user'),
-    )
-    
+    __table_args__ = (UniqueConstraint("game_id", "user_id", name="uq_game_user"),)
+
     id = Column(Integer, primary_key=True, index=True)
     game_id = Column(Integer, ForeignKey("games.id"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
@@ -24,13 +23,13 @@ class Player(Base):
     cumulative_profit = Column(Float, nullable=False, default=0.0)
     strategy = Column(String(50), nullable=True)  # For AI players
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
-    
+
     # Relationships
     game = relationship("Game", back_populates="players")
     user = relationship("User", back_populates="players")
     generators = relationship("Generator", back_populates="player", cascade="all, delete-orphan")
     bids = relationship("Bid", back_populates="player", cascade="all, delete-orphan")
     contracts = relationship("Contract", back_populates="player", cascade="all, delete-orphan")
-    
+
     def __repr__(self):
         return f"<Player(id={self.id}, company='{self.company_name}', role='{self.role}', balance=€{self.cash_balance:,.2f})>"
