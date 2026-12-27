@@ -67,12 +67,13 @@ cd repo
 ### 2. Full test suite + coverage
 
 ```bash
-.venv/bin/pytest
-# ======================== 121 passed, 1 warning in 35.37s ========================
-# ---------- coverage: platform darwin, python 3.10.6-final-0 ----------
+.venv/bin/pytest -q
+# ======================== 121 passed, 1 warning in 59.79s ========================
 # TOTAL  1897  142  93%
 # Required test coverage of 80% reached. Total coverage: 92.51%
 ```
+
+Post-frontend-merge review fixes (TES-12): `tests/test_main.py::test_root_endpoint` now monkeypatches `main.FRONTEND_DIR` to test the JSON root fallback when `frontend/` is absent (HTML hosting is covered by `tests/test_hosting_and_config.py`), and the ±20% stochastic demand bound assertions use a `1e-6` tolerance to avoid IEEE-754 boundary flakiness.
 
 New/updated contract test coverage includes:
 - full register → login → create game → join → start (solo + AI auto-add) → submit/replace/patch/cancel bids → advance_turn → results/clearing/merit order/events/analytics/leaderboard/price history → 2nd turn → completed → post-completion 400;

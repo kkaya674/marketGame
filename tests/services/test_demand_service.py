@@ -73,7 +73,7 @@ class TestDemandGeneration:
         # Assert: All inside bounds, some variation
         forecast = 1000
         for demand in demands:
-            assert forecast * 0.80 <= demand <= forecast * 1.20
+            assert forecast * 0.80 - 1e-6 <= demand <= forecast * 1.20 + 1e-6
 
         # There should be some variation (not all identical)
         assert len(set(demands)) > 1, "Demand should vary between samples"

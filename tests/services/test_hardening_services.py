@@ -325,7 +325,9 @@ def test_turn_service_fixed_costs_once_completion_and_demand_updates(test_db: Se
     assert len(loads) == 48
     assert all(load.demand_mw > 0 for load in loads)
     for load in loads:
-        assert load.demand_forecast_mw * 0.8 <= load.demand_mw <= load.demand_forecast_mw * 1.2
+        lower = load.demand_forecast_mw * 0.8 - 1e-6
+        upper = load.demand_forecast_mw * 1.2 + 1e-6
+        assert lower <= load.demand_mw <= upper
     for hour in range(1, 25):
         hour_forecast = sum(load.demand_forecast_mw for load in loads if load.hour == hour)
         assert abs(hour_forecast - DEFAULT_DEMAND_CURVE[hour - 1]) < 1e-6

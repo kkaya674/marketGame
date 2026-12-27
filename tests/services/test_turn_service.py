@@ -135,8 +135,8 @@ class TestTurnAdvancement:
             if load.hour in forecast_demands:
                 actual = load.demand_mw
                 forecast = forecast_demands[load.hour]
-                lower_bound = forecast * 0.8
-                upper_bound = forecast * 1.2
+                lower_bound = forecast * 0.8 - 1e-6
+                upper_bound = forecast * 1.2 + 1e-6
                 assert lower_bound <= actual <= upper_bound, \
                     f"Demand {actual} outside bounds [{lower_bound}, {upper_bound}] for hour {load.hour}"
 

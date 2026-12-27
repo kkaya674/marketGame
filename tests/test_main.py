@@ -19,14 +19,15 @@ def test_health_endpoint():
     }
 
 
-def test_root_endpoint():
-    """Test root endpoint redirects or provides API info."""
-    from main import app
+def test_root_endpoint(monkeypatch, tmp_path):
+    """Root serves JSON API info when the frontend directory is absent."""
+    import main as main_module
 
-    client = TestClient(app)
+    monkeypatch.setattr(main_module, "FRONTEND_DIR", tmp_path / "frontend")
+    client = TestClient(main_module.app)
     response = client.get("/")
 
     assert response.status_code == 200
     data = response.json()
-    assert "service" in data
+    assert data["service"] == "electricity-market-game"
     assert "version" in data
