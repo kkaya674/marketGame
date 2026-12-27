@@ -18,7 +18,7 @@ def turn_service(test_db: Session) -> TurnService:
 def game_with_players(test_db: Session):
     """Create a complete game setup with generators and loads."""
     # Create game
-    game = Game(name="Test Game", max_turns=10, status="in_progress", created_by=1)
+    game = Game(name="Test Game", max_turns=10, status="in_progress", current_turn=1, created_by=1)
     test_db.add(game)
     test_db.flush()
 
@@ -40,9 +40,9 @@ def game_with_players(test_db: Session):
     test_db.flush()
 
     # Create actual Load records for all hours (critical!)
-    for hour in range(24):
-        load = Load(game_id=game.id, bus_id=bus.id, hour=hour, turn=0,
-                   demand_mw=100, demand_forecast_mw=100)
+    for hour in range(1, 25):
+        load = Load(game_id=game.id, bus_id=bus.id, hour=hour, turn=1,
+                   demand_mw=0, demand_forecast_mw=100)
         test_db.add(load)
     test_db.flush()
 
@@ -83,8 +83,8 @@ class TestTurnAdvancement:
                 player_id=gen.player_id,
                 generator_id=gen.id,
                 market_type="day_ahead",
-                delivery_start=0,
-                delivery_end=0,  # Submit for hour 0 only
+                delivery_start=1,
+                delivery_end=1,  # Submit for hour 1 only
                 bid_blocks='[{"quantity_mw": 50, "price_eur_per_mwh": 30}]',
                 status="active"
             )
@@ -104,7 +104,7 @@ class TestTurnAdvancement:
         bus = game_with_players["bus"]
 
         # Submit bids for a few key hours
-        for hour in [0, 6, 12, 18]:  # Sample hours throughout the day
+        for hour in [1, 6, 12, 18]:  # Sample hours throughout the day
             for player in game_with_players["players"]:
                 gen = player.generators[0]
                 bid = Bid(
@@ -146,7 +146,7 @@ class TestTurnAdvancement:
         generators = game_with_players["generators"]
         
         # Submit bids for hours 0, 12
-        for hour in [0, 12]:
+        for hour in [1, 12]:
             for gen in generators:
                 bid = Bid(
                     game_id=game.id,
@@ -184,8 +184,8 @@ class TestTurnAdvancement:
                 player_id=gen.player_id,
                 generator_id=gen.id,
                 market_type="day_ahead",
-                delivery_start=0,
-                delivery_end=0,
+                delivery_start=1,
+                delivery_end=1,
                 bid_blocks='[{"quantity_mw": 50, "price_eur_per_mwh": 40}]',
                 status="active"
             )
@@ -197,7 +197,7 @@ class TestTurnAdvancement:
 
         # Assert: Game advanced successfully
         test_db.refresh(game)
-        assert game.current_turn == 1
+        assert game.current_turn == 2
 
     def test_financial_settlement_within_turn(self, test_db: Session, turn_service: TurnService, game_with_players):
         """Verify financial settlement runs during turn advancement."""
@@ -214,8 +214,8 @@ class TestTurnAdvancement:
                 player_id=gen.player_id,
                 generator_id=gen.id,
                 market_type="day_ahead",
-                delivery_start=0,
-                delivery_end=0,
+                delivery_start=1,
+                delivery_end=1,
                 bid_blocks='[{"quantity_mw": 60, "price_eur_per_mwh": 35}]',
                 status="active"
             )
@@ -245,8 +245,8 @@ class TestTurnAdvancement:
                 player_id=gen.player_id,
                 generator_id=gen.id,
                 market_type="day_ahead",
-                delivery_start=0,
-                delivery_end=0,
+                delivery_start=1,
+                delivery_end=1,
                 bid_blocks='[{"quantity_mw": 40, "price_eur_per_mwh": 35}]',
                 status="active"
             )

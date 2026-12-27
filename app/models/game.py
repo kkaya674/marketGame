@@ -17,7 +17,8 @@ class Game(Base):
     status = Column(String(20), nullable=False, default="setup")
     # Status: setup, in_progress, completed
     current_turn = Column(Integer, nullable=False, default=0)
-    max_turns = Column(Integer, nullable=False, default=30)
+    max_turns = Column(Integer, nullable=False, default=24)
+    last_processed_turn = Column(Integer, nullable=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     network_config = Column(Text, nullable=True)  # JSON configuration
     start_date = Column(DateTime, nullable=True)
@@ -25,7 +26,9 @@ class Game(Base):
 
     # Relationships
     creator = relationship("User", back_populates="created_games", foreign_keys=[created_by])
-    players = relationship("Player", back_populates="game", cascade="all, delete-orphan")
+    players = relationship(
+        "Player", back_populates="game", cascade="all, delete-orphan", order_by="Player.id"
+    )
     buses = relationship("Bus", back_populates="game", cascade="all, delete-orphan")
     lines = relationship("Line", back_populates="game", cascade="all, delete-orphan")
     generators = relationship("Generator", back_populates="game", cascade="all, delete-orphan")
@@ -38,6 +41,11 @@ class Game(Base):
     events = relationship("Event", back_populates="game", cascade="all, delete-orphan")
     transactions = relationship("Transaction", back_populates="game", cascade="all, delete-orphan")
     power_flow_results = relationship("PowerFlowResult", back_populates="game", cascade="all, delete-orphan")
+
+    @property
+    def player_count(self) -> int:
+        """Number of players (human + AI) in this game."""
+        return len(self.players) if self.players is not None else 0
 
     def __repr__(self):
         return f"<Game(id={self.id}, name='{self.name}', status='{self.status}', turn={self.current_turn}/{self.max_turns})>"

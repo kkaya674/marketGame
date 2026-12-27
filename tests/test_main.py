@@ -15,7 +15,7 @@ def test_health_endpoint():
     assert response.json() == {
         "status": "healthy",
         "service": "electricity-market-game",
-        "version": "0.1.0",
+        "version": "0.2.0",
     }
 
 

@@ -1,10 +1,12 @@
 """Market clearing service using merit order dispatch algorithm."""
 
-import json
-from sqlalchemy.orm import Session
-from sqlalchemy import func
+from typing import Dict, List, Optional, Tuple
 
-from app.models import Bid, MarketResult, Load
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session
+
+from app.models import Bid, Load, MarketResult
+from app.services.bid_service import bid_blocks
 from app.services.demand_service import DemandService
 
 
@@ -16,116 +18,130 @@ class MarketClearingService:
         self.db = db
         self.demand_service = demand_service
 
-    def clear_day_ahead_market(self, game_id: int, turn: int, hour: int) -> MarketResult:
+    def _active_bids_for_hour(self, game_id: int, turn: int, hour: int) -> List[Bid]:
+        """Active day-ahead bids for the given game/turn/hour.
+
+        ``Bid.turn`` is nullable for legacy rows created before the turn column
+        existed; those are treated as belonging to the requested turn.
         """
-        Clear day-ahead market for a specific delivery hour using merit order dispatch.
+        return (
+            self.db.query(Bid)
+            .filter(
+                Bid.game_id == game_id,
+                or_(Bid.turn == turn, Bid.turn.is_(None)),
+                Bid.delivery_start <= hour,
+                Bid.delivery_end >= hour,
+                Bid.market_type == "day_ahead",
+                Bid.status == "active",
+            )
+            .order_by(Bid.id.asc())
+            .all()
+        )
 
-        Merit order: Accept bids in ascending price order until demand is met.
-        MCP (Market Clearing Price) = price of marginal (highest-accepted) bid.
+    def clear_day_ahead_market(
+        self,
+        game_id: int,
+        turn: int,
+        hour: int,
+        actual_demand: Optional[float] = None,
+        commit: bool = True,
+    ) -> MarketResult:
+        """Clear the day-ahead market for one delivery hour using merit order.
 
-        Args:
-            game_id: Game ID
-            turn: Game turn (maps to hour in day-ahead)
-            hour: Delivery hour (1-24)
-
-        Returns:
-            MarketResult with clearing price and accepted quantities
-
-        Raises:
-            ValueError: If no bids available
+        Merit order: accept bid blocks in ascending price order until demand is
+        met. MCP is the price of the marginal (last accepted) block.
         """
-        # Fetch all active bids for this delivery hour
-        bids = self.db.query(Bid).filter(
-            Bid.game_id == game_id,
-            Bid.delivery_end == hour,
-            Bid.market_type == "day_ahead",
-            Bid.status == "active",
-        ).all()
+        if not (1 <= hour <= 24):
+            raise ValueError("Hour must be between 1 and 24")
 
+        bids = self._active_bids_for_hour(game_id, turn, hour)
         if not bids:
             raise ValueError(f"No active bids for hour {hour}")
 
-        # Get actual demand (stochastic)
-        try:
-            actual_demand = self.demand_service.generate_actual_demand(
-                game_id=game_id, turn=turn, hour=hour
-            )
-        except ValueError:
-            # No loads/forecast available - set minimal demand
-            actual_demand = 0
+        if actual_demand is None:
+            try:
+                actual_demand = self.demand_service.generate_actual_demand(
+                    game_id=game_id, turn=turn, hour=hour, commit=commit
+                )
+            except ValueError:
+                # Missing load forecast (legacy/incomplete game): clear with 0 demand
+                actual_demand = 0.0
+        actual_demand = float(actual_demand or 0.0)
 
-        # Perform merit order dispatch: sort by price, accept cheapest first
-        accepted_quantities = {}
-        mcp = 0
-        remaining_demand = actual_demand
-
-        # Create list of (bid, block_index, block_data) tuples sorted by price
-        bid_blocks_sorted = []
+        # Expand blocks: (bid, block_index, quantity, price)
+        bid_blocks_sorted: List[Tuple[Bid, int, float, float]] = []
+        bid_total_capacity: Dict[int, float] = {}
         for bid in bids:
-            blocks = json.loads(bid.bid_blocks)
+            blocks = bid_blocks(bid)
+            bid_total_capacity[bid.id] = sum(b["quantity_mw"] for b in blocks)
             for block_idx, block in enumerate(blocks):
-                bid_blocks_sorted.append((bid, block_idx, block))
+                bid_blocks_sorted.append(
+                    (
+                        bid,
+                        block_idx,
+                        float(block["quantity_mw"]),
+                        float(block["price_eur_per_mwh"]),
+                    )
+                )
 
-        # Sort by price (ascending)
-        bid_blocks_sorted.sort(key=lambda x: x[2]["price_eur_per_mwh"])
+        bid_blocks_sorted.sort(key=lambda x: (x[3], x[0].id, x[1]))
 
-        # Accept blocks in order of increasing price until demand is met
-        for bid, block_idx, block in bid_blocks_sorted:
-            if remaining_demand <= 0.001:  # Demand met (1 kW threshold)
+        accepted_quantities: Dict[int, float] = {}
+        mcp = 0.0
+        remaining_demand = actual_demand
+        tolerance = 1e-6
+
+        for bid, _block_idx, block_qty, block_price in bid_blocks_sorted:
+            if remaining_demand <= tolerance:
                 break
-
-            block_qty = block["quantity_mw"]
-            block_price = block["price_eur_per_mwh"]
-
-            # Accept as much of this block as needed
+            if block_qty <= 0:
+                continue
             accept_qty = min(block_qty, remaining_demand)
-
-            if bid.id not in accepted_quantities:
-                accepted_quantities[bid.id] = 0
-            accepted_quantities[bid.id] += accept_qty
-
+            accepted_quantities[bid.id] = accepted_quantities.get(bid.id, 0.0) + accept_qty
             remaining_demand -= accept_qty
-            mcp = block_price  # Update MCP to this block's price
+            mcp = block_price
 
         # Update bids with accepted quantities and status
+        total_accepted = 0.0
         for bid in bids:
-            bid.accepted_quantity = accepted_quantities.get(bid.id, 0)
-            blocks = json.loads(bid.bid_blocks)
-            total_capacity = sum(b["quantity_mw"] for b in blocks)
-
-            if bid.accepted_quantity > 0.001:  # Small threshold for numerical precision
-                if bid.accepted_quantity >= total_capacity - 0.001:
+            accepted = accepted_quantities.get(bid.id, 0.0)
+            bid.accepted_quantity = accepted
+            total_accepted += accepted
+            capacity = bid_total_capacity.get(bid.id, 0.0)
+            if accepted > tolerance:
+                if accepted >= capacity - tolerance:
                     bid.status = "accepted"
                 else:
                     bid.status = "partially_filled"
             else:
                 bid.status = "rejected"
 
-        self.db.commit()
+        # Total forecast demand for this game/turn/hour
+        total_forecast = (
+            self.db.query(func.sum(Load.demand_forecast_mw))
+            .filter(
+                Load.game_id == game_id,
+                Load.turn == turn,
+                Load.hour == hour,
+            )
+            .scalar()
+            or 0.0
+        )
 
-        # Calculate total accepted generation
-        total_accepted = sum(accepted_quantities.values())
-
-        # Get total forecast demand
-        total_forecast = self.db.query(func.sum(Load.demand_forecast_mw)).filter(
-            Load.game_id == game_id,
-            Load.turn == turn,
-            Load.hour == hour,
-        ).scalar() or 0
-
-        # Create market result record
         market_result = MarketResult(
             game_id=game_id,
             turn=turn,
             hour=hour,
             market_type="day_ahead",
             clearing_price=mcp,
-            demand_forecast=total_forecast,
+            demand_forecast=float(total_forecast),
             demand_actual=actual_demand,
             total_accepted_generation=total_accepted,
         )
-
         self.db.add(market_result)
-        self.db.commit()
-
+        if commit:
+            self.db.commit()
+            self.db.refresh(market_result)
+        else:
+            self.db.flush()
         return market_result

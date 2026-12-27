@@ -16,11 +16,12 @@ class Bid(Base):
     id = Column(Integer, primary_key=True, index=True)
     game_id = Column(Integer, ForeignKey("games.id"), nullable=False, index=True)
     player_id = Column(Integer, ForeignKey("players.id"), nullable=False, index=True)
+    turn = Column(Integer, nullable=True, index=True)  # Game turn this bid belongs to
     generator_id = Column(Integer, ForeignKey("generators.id"), nullable=True)
     market_type = Column(String(20), nullable=False)
     # Market types: day_ahead, intraday, fcr, afrr, mfrr
-    delivery_start = Column(Integer, nullable=False)  # Hour or turn
-    delivery_end = Column(Integer, nullable=False)  # Hour or turn
+    delivery_start = Column(Integer, nullable=False)  # Delivery hour (1-24 for day_ahead)
+    delivery_end = Column(Integer, nullable=False)  # Delivery hour (1-24 for day_ahead)
     quantity_mw = Column(Float, nullable=True)  # Single-block bids
     price_eur_per_mwh = Column(Float, nullable=True)  # Single-block bids
     bid_blocks = Column(Text, nullable=True)  # JSON for multi-block bids
@@ -33,6 +34,11 @@ class Bid(Base):
     game = relationship("Game", back_populates="bids")
     player = relationship("Player", back_populates="bids")
     generator = relationship("Generator", back_populates="bids")
+
+    @property
+    def delivery_hour(self) -> int:
+        """Delivery hour for day-ahead bids (1..24)."""
+        return int(self.delivery_end or self.delivery_start or 0)
 
     @property
     def bid_blocks_list(self) -> list:

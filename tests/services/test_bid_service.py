@@ -22,7 +22,7 @@ class TestBidValidation:
     def test_bid_blocks_total_quantity_exceeds_capacity(self, test_db: Session, bid_service: BidService):
         """Bid blocks total quantity should not exceed generator capacity."""
         # Setup: Create game, player, generator
-        game = Game(name="Test Game", max_turns=5, status="setup", created_by=1)
+        game = Game(name="Test Game", max_turns=5, status="in_progress", current_turn=1, created_by=1)
         test_db.add(game)
         test_db.flush()
 
@@ -57,7 +57,7 @@ class TestBidValidation:
     def test_bid_blocks_in_ascending_price_order(self, test_db: Session, bid_service: BidService):
         """Bid blocks must be in ascending price order (merit order requirement)."""
         # Setup
-        game = Game(name="Test Game", max_turns=5, status="setup", created_by=1)
+        game = Game(name="Test Game", max_turns=5, status="in_progress", current_turn=1, created_by=1)
         test_db.add(game)
         test_db.flush()
 
@@ -92,7 +92,7 @@ class TestBidValidation:
     def test_bid_price_range_validation(self, test_db: Session, bid_service: BidService):
         """Bid prices must be within valid range (€0 to €500/MWh)."""
         # Setup
-        game = Game(name="Test Game", max_turns=5, status="setup", created_by=1)
+        game = Game(name="Test Game", max_turns=5, status="in_progress", current_turn=1, created_by=1)
         test_db.add(game)
         test_db.flush()
 
@@ -124,7 +124,7 @@ class TestBidValidation:
     def test_bid_minimum_block_size(self, test_db: Session, bid_service: BidService):
         """Each bid block must be at least 1 MW."""
         # Setup
-        game = Game(name="Test Game", max_turns=5, status="setup", created_by=1)
+        game = Game(name="Test Game", max_turns=5, status="in_progress", current_turn=1, created_by=1)
         test_db.add(game)
         test_db.flush()
 
@@ -156,7 +156,7 @@ class TestBidValidation:
     def test_bid_maximum_blocks_per_bid(self, test_db: Session, bid_service: BidService):
         """Maximum 10 blocks per bid to prevent complexity."""
         # Setup
-        game = Game(name="Test Game", max_turns=5, status="setup", created_by=1)
+        game = Game(name="Test Game", max_turns=5, status="in_progress", current_turn=1, created_by=1)
         test_db.add(game)
         test_db.flush()
 
@@ -195,7 +195,7 @@ class TestBidSubmission:
     def test_submit_valid_bid(self, test_db: Session, bid_service: BidService):
         """Submit a valid multi-block bid successfully."""
         # Setup
-        game = Game(name="Test Game", max_turns=5, status="setup", created_by=1)
+        game = Game(name="Test Game", max_turns=5, status="in_progress", current_turn=1, created_by=1)
         test_db.add(game)
         test_db.flush()
 
@@ -238,7 +238,7 @@ class TestBidSubmission:
     def test_submit_bid_replaces_existing(self, test_db: Session, bid_service: BidService):
         """Submitting new bid for same generator/hour replaces previous bid."""
         # Setup
-        game = Game(name="Test Game", max_turns=5, status="setup", created_by=1)
+        game = Game(name="Test Game", max_turns=5, status="in_progress", current_turn=1, created_by=1)
         test_db.add(game)
         test_db.flush()
 

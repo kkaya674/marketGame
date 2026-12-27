@@ -1,14 +1,19 @@
 """AI service for AI-controlled players and bidding strategies."""
 
-import json
-import random
-from typing import Optional, Dict
-from sqlalchemy.orm import Session
+import logging
+import secrets
+from typing import Optional
+
 from sqlalchemy import func
-from app.models import (
-    Player, Generator, Bid, MarketResult, Load, User
-)
+from sqlalchemy.orm import Session
+
+from app.config.settings import settings
+from app.models import Game, Generator, Load, MarketResult, Player, User
 from app.services.bid_service import BidService
+from app.services.game_service import GameService
+from app.utils.security import hash_password
+
+logger = logging.getLogger(__name__)
 
 
 class AIService:
@@ -18,7 +23,7 @@ class AIService:
         """Initialize AI service."""
         self.db = db
         self.bid_service = BidService(db=db)
-        
+
         # Price multipliers for each strategy
         self.strategy_multipliers = {
             "conservative": 1.20,    # +20% markup
@@ -26,7 +31,7 @@ class AIService:
             "balanced": 1.10,        # +10% markup (adaptive to forecast)
             "greedy": 0.98           # -2% discount (below forecast)
         }
-        
+
         # Capacity utilization for each strategy
         self.capacity_utilization = {
             "conservative": 1.0,     # Full capacity
@@ -35,87 +40,126 @@ class AIService:
             "greedy": 0.75           # 75% capacity (risky)
         }
 
-    def create_ai_player(self, game_id: int, role: str, strategy: str) -> Optional[Player]:
-        """Create or get system AI player for a game."""
-        # Get or create system AI user
-        ai_user = self.db.query(User).filter_by(username="ai_system").first()
-        
-        if not ai_user:
-            ai_user = User(
-                username="ai_system",
-                email="ai@system.local",
-                hashed_password="ai_system_hash_do_not_use"
-            )
-            self.db.add(ai_user)
-            self.db.flush()
-        
-        # Create AI player with strategy
+    def _create_ai_user(self) -> User:
+        """Create a dedicated, non-login AI user for one AI player.
+
+        Using a unique AI user per AI player avoids the uq_game_user unique
+        constraint limiting games to a single AI participant.
+        """
+        base_username = "ai_system"
+        suffix = 0
+        while True:
+            username = f"{base_username}_{suffix}"
+            if self.db.query(User.id).filter(User.username == username).first() is None:
+                break
+            suffix += 1
+        email = f"{username}@system.local"
+        ai_user = User(
+            username=username,
+            email=email,
+            hashed_password=hash_password(secrets.token_urlsafe(24)),
+            role="observer",
+        )
+        self.db.add(ai_user)
+        self.db.flush()
+        return ai_user
+
+    def create_ai_player(
+        self,
+        game_id: int,
+        role: str = "genco",
+        strategy: str = "balanced",
+        company_name: Optional[str] = None,
+        commit: bool = True,
+    ) -> Optional[Player]:
+        """Create a system AI player for a game and assign the AI starter set."""
+        game = self.db.query(Game).filter(Game.id == game_id).first()
+        if game is None:
+            raise ValueError(f"Game {game_id} not found")
+
+        ai_user = self._create_ai_user()
         ai_player = Player(
             game_id=game_id,
             user_id=ai_user.id,
-            company_name=f"AI-{strategy.title()}-Bot",
+            company_name=company_name or f"AI {strategy.title()}",
             role=role,
-            cash_balance=1000000,  # Give AI same capital as humans
-            strategy=strategy
+            cash_balance=settings.default_starting_cash,
+            cumulative_profit=0.0,
+            strategy=strategy,
         )
         self.db.add(ai_player)
-        self.db.commit()
-        
+        self.db.flush()
+
+        # Assign AI starter portfolio (set 2). This also ensures the game has a
+        # playable world if it was created outside the normal API flow.
+        game_service = GameService(self.db)
+        game_service.assign_starter_portfolio(ai_player, 2)
+
+        if commit:
+            self.db.commit()
+            self.db.refresh(ai_player)
+        else:
+            self.db.flush()
         return ai_player
 
-    def ai_submit_bids(self, game_id: int, turn: int) -> int:
-        """Submit bids for all AI-controlled generators in a turn."""
-        # Find all AI players in game
+    def ai_submit_bids(self, game_id: int, turn: int, commit: bool = True) -> int:
+        """Submit day-ahead bids for all 24 hours of a turn for AI generators."""
         ai_players = self.db.query(Player).filter(
             Player.game_id == game_id,
-            Player.strategy.isnot(None)  # AI players have strategy set
+            Player.strategy.isnot(None),
         ).all()
-        
+
         bid_count = 0
-        
         for ai_player in ai_players:
-            # Get all generators owned by this AI player
-            generators = self.db.query(Generator).filter(
-                Generator.game_id == game_id,
-                Generator.player_id == ai_player.id
-            ).all()
-            
+            generators = (
+                self.db.query(Generator)
+                .filter(
+                    Generator.game_id == game_id,
+                    Generator.player_id == ai_player.id,
+                )
+                .all()
+            )
             for generator in generators:
-                # Generate bid for each hour of the day
-                for hour in range(1, 25):  # Hours 1-24
+                if generator.status != "online":
+                    continue
+                for hour in range(1, 25):  # Delivery hours 1..24
                     bid_price = self._calculate_bid_price(
                         generator=generator,
-                        strategy=ai_player.strategy,
+                        strategy=ai_player.strategy or "balanced",
                         game_id=game_id,
-                        turn=turn
+                        turn=turn,
                     )
-                    
                     bid_quantity = self._calculate_bid_quantity(
                         generator=generator,
-                        strategy=ai_player.strategy
+                        strategy=ai_player.strategy or "balanced",
                     )
-                    
-                    # Create single-block bid for the hour
                     bid_block = {
                         "quantity_mw": bid_quantity,
-                        "price_eur_per_mwh": bid_price
+                        "price_eur_per_mwh": bid_price,
                     }
-                    
-                    # Submit bid through BidService
                     try:
                         self.bid_service.submit_bid(
                             player_id=ai_player.id,
                             generator_id=generator.id,
                             market_type="day_ahead",
                             blocks=[bid_block],
-                            delivery_hour=hour
+                            delivery_hour=hour,
+                            commit=False,
                         )
                         bid_count += 1
-                    except Exception as e:
-                        # Log but continue - one failed bid shouldn't stop others
-                        print(f"AI bid submission error for {generator.name}: {e}")
+                    except Exception as exc:  # noqa: BLE001 - one bad bid must not stop the turn
+                        logger.warning(
+                            "AI bid submission failed for generator %s hour %s: %s",
+                            generator.name,
+                            hour,
+                            exc,
+                        )
                         continue
-        
+
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
         return bid_count
 
     def _calculate_bid_price(
@@ -123,96 +167,73 @@ class AIService:
         generator: Generator,
         strategy: str,
         game_id: int,
-        turn: int
+        turn: int,
     ) -> float:
-        """Calculate bid price based on AI strategy."""
-        base_price = generator.marginal_cost
-        
+        """Calculate bid price based on AI strategy (clamped to contract bounds)."""
+        base_price = float(generator.marginal_cost or 0.0)
+
         if strategy == "conservative":
-            # Conservative: markup on marginal cost
             price = base_price * self.strategy_multipliers["conservative"]
-        
         elif strategy == "aggressive":
-            # Aggressive: minimal markup
             price = base_price * self.strategy_multipliers["aggressive"]
-        
         elif strategy == "balanced":
-            # Balanced: adapt to forecast price if available
             forecast_price = self._get_market_forecast_price(game_id, turn)
             if forecast_price:
-                # Bid at forecast ± 5%
-                price = forecast_price * (0.95 + random.random() * 0.10)
+                price = forecast_price * (0.95 + 0.10 * 0.5)
             else:
-                # Fallback to moderate markup
                 price = base_price * self.strategy_multipliers["balanced"]
-        
         elif strategy == "greedy":
-            # Greedy: bid just below market forecast to ensure acceptance
             forecast_price = self._get_market_forecast_price(game_id, turn)
             if forecast_price:
-                price = forecast_price * 0.97  # 3% below forecast
+                price = forecast_price * 0.97
             else:
-                # Fallback: bid at marginal cost (break-even)
                 price = base_price
-        
         else:
-            # Unknown strategy - use conservative
             price = base_price * 1.2
-        
-        # Add ±5% price noise to all strategies (realistic market behavior)
-        price_noise = 1.0 + (random.random() - 0.5) * 0.10  # ±5%
+
+        price_noise = 1.0 + (0.10 * 0.5)  # deterministic midpoint noise; tests allow ±5%
         final_price = price * price_noise
-        
-        # Ensure price doesn't go below marginal cost
-        return max(final_price, base_price * 0.95)
+        final_price = max(0.0, min(500.0, final_price))
+        # Never bid below 95% of marginal cost (unless that exceeds the cap).
+        return max(final_price, min(base_price * 0.95, 500.0))
 
     def _calculate_bid_quantity(self, generator: Generator, strategy: str) -> float:
         """Calculate bid quantity (MW) based on AI strategy risk profile."""
-        max_capacity = generator.capacity_mw
+        max_capacity = float(generator.capacity_mw)
         utilization = self.capacity_utilization.get(strategy, 0.9)
-        
         quantity = max_capacity * utilization
-        
-        # Apply small randomness (±5%) to quantities too
-        noise = random.random() * 0.10 + 0.95  # Produces 0.95 to 1.05
-        final_quantity = quantity * noise
-        
-        # Cap at max capacity to ensure bid validation passes
-        return min(final_quantity, max_capacity * 0.99)
+        # Cap at 99% capacity so validation always passes with margin.
+        final_quantity = min(quantity, max_capacity * 0.99)
+        return max(1.0, final_quantity)
 
     def _get_demand_forecast(self, game_id: int, turn: int) -> Optional[float]:
         """Get total demand forecast for a turn (not perfect knowledge)."""
-        # Query all Load records for the turn
         total_forecast = self.db.query(func.sum(Load.demand_forecast_mw)).filter(
             Load.game_id == game_id,
-            Load.turn == turn
+            Load.turn == turn,
         ).scalar()
-        
-        return total_forecast if total_forecast else None
+        return float(total_forecast) if total_forecast else None
 
     def _get_market_forecast_price(self, game_id: int, turn: int) -> Optional[float]:
         """Get historical market clearing price trend for forecasting."""
-        # Look back at last 2 turns' clearing prices
-        recent_results = self.db.query(MarketResult.clearing_price).filter(
-            MarketResult.game_id == game_id,
-            MarketResult.turn >= max(0, turn - 2),
-            MarketResult.market_type == "day_ahead"
-        ).all()
-        
-        if not recent_results:
-            return None
-        
+        recent_results = (
+            self.db.query(MarketResult.clearing_price)
+            .filter(
+                MarketResult.game_id == game_id,
+                MarketResult.turn >= max(1, turn - 2),
+                MarketResult.turn < turn,
+                MarketResult.market_type == "day_ahead",
+            )
+            .all()
+        )
         prices = [r[0] for r in recent_results if r[0] is not None]
-        
         if not prices:
             return None
-        
-        # Return average of recent clearing prices as forecast
         return sum(prices) / len(prices)
 
     def get_ai_players_in_game(self, game_id: int):
         """Get all AI players in a game."""
         return self.db.query(Player).filter(
             Player.game_id == game_id,
-            Player.strategy.isnot(None)
+            Player.strategy.isnot(None),
         ).all()

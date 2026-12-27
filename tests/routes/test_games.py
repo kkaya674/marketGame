@@ -35,13 +35,30 @@ class TestGameCreate:
         response = test_client.post("/api/v1/games/create", json=payload)
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
-    def test_create_game_insufficient_role(self, test_client, auth_headers_player):
-        """Test that non-admin/gm user cannot create game."""
-        payload = {"name": "Test", "max_turns": 24}
+    def test_create_game_any_authenticated_user_becomes_gm(self, test_client, auth_headers_player):
+        """Any authenticated user may create a game and becomes its game master."""
+        payload = {"name": "Player Created Game", "max_turns": 24}
         response = test_client.post(
             "/api/v1/games/create", json=payload, headers=auth_headers_player
         )
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code == status.HTTP_201_CREATED
+        data = response.json()
+        assert data["max_turns"] == 24
+        assert data["current_turn"] == 0
+        assert data["last_processed_turn"] is None
+        # Provisioned world: creator can start the game even without global gm/admin role.
+        created_id = data["id"]
+        join = test_client.post(
+            f"/api/v1/games/{created_id}/join",
+            json={"company_name": "Solo GenCo", "role": "genco"},
+            headers=auth_headers_player,
+        )
+        assert join.status_code == status.HTTP_201_CREATED
+        start = test_client.post(
+            f"/api/v1/games/{created_id}/start", headers=auth_headers_player
+        )
+        assert start.status_code == status.HTTP_200_OK
+        assert start.json()["ai_players_added"] == 1
 
 
 class TestGameGet:
@@ -76,10 +93,12 @@ class TestGameJoin:
         response = test_client.post(
             f"/api/v1/games/{game_id}/join", json=payload, headers=auth_headers_player
         )
-        assert response.status_code == status.HTTP_200_OK
+        assert response.status_code == status.HTTP_201_CREATED
         data = response.json()
         assert data["company_name"] == "Test Energy Co"
         assert data["role"] == "genco"
+        assert data["is_ai"] is False
+        assert data["cash_balance"] == 1000000.0
 
     def test_join_game_already_joined(self, test_client, auth_headers_player, game_id):
         """Test that joining twice returns error."""
@@ -128,7 +147,9 @@ class TestGameStart:
         response = test_client.post(f"/api/v1/games/{game_id}/start", headers=auth_headers_gm)
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
-        assert data["status"] == "in_progress"
+        assert data["game"]["status"] == "in_progress"
+        assert data["game"]["current_turn"] == 1
+        assert data["ai_players_added"] == 0
 
     def test_start_game_insufficient_players(self, test_client, auth_headers_gm, game_id):
         """Test that starting with <2 players returns error."""
@@ -172,7 +193,11 @@ class TestGameAdvanceTurn:
         )
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
-        assert data["current_turn"] > 1
+        assert data["processed_turn"] == 1
+        assert data["turn"] == 2
+        assert data["status"] == "in_progress"
+        assert data["game"]["current_turn"] == 2
+        assert data["game"]["last_processed_turn"] == 1
 
     def test_advance_turn_not_started(self, test_client, auth_headers_gm, game_id):
         """Test that advancing turn before starting game returns error."""

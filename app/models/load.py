@@ -15,8 +15,8 @@ class Load(Base):
     id = Column(Integer, primary_key=True, index=True)
     game_id = Column(Integer, ForeignKey("games.id"), nullable=False, index=True)
     bus_id = Column(Integer, ForeignKey("buses.id"), nullable=False)
-    hour = Column(Integer, nullable=False)  # Hour of the day (0-23)
-    turn = Column(Integer, nullable=False, default=0)  # Game turn
+    hour = Column(Integer, nullable=False)  # Delivery hour of the day (1-24)
+    turn = Column(Integer, nullable=False, default=1)  # Game turn (1..max_turns)
     demand_mw = Column(Float, nullable=False)  # Actual demand
     demand_forecast_mw = Column(Float, nullable=False)  # Forecasted demand
 
