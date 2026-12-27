@@ -120,7 +120,7 @@ else ok('no hardcoded Turkish UI copy in JS outside static/i18n.js (brand name, 
 /* ---- 4. unused keys (informational; dynamic prefixes exist) -------- */
 const dynamicPrefixes = [
   'role.', 'registerRole.', 'joinRole.', 'status.', 'gentype.', 'genstatus.', 'bidstatus.',
-  'severity.', 'eventtype.', 'sort.', 'be.err.', 'be.event.', 'lang.',
+  'severity.', 'eventtype.', 'sort.', 'be.err.', 'be.field.', 'be.event.', 'lang.',
   'v.', 'help.step', 'lobby.step',
 ];
 const unused = [...trKeys].filter((k) => !referenced.has(k) && !dynamicPrefixes.some((p) => k.startsWith(p)));

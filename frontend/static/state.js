@@ -28,7 +28,10 @@ export function createBidForm() {
     pending: false,
     generalError: '',
     editingBidId: null,
-    editingLabel: '',
+    /* Raw values (not a preformatted string) so the banner re-renders in the active language. */
+    editingHour: null,
+    editingGenName: '',
+    editingGenDefault: false,
   };
 }
 
@@ -39,7 +42,9 @@ export function resetBidForm(form, { keepContext = true } = {}) {
   form.attempted = false;
   form.generalError = '';
   form.editingBidId = null;
-  form.editingLabel = '';
+  form.editingHour = null;
+  form.editingGenName = '';
+  form.editingGenDefault = false;
   form.pending = false;
   if (!keepContext) {
     form.generatorId = null;

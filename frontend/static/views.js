@@ -974,8 +974,10 @@ function bidFormCard() {
 
   const lockNotice = inProgress ? '' : `<div class="alert ${d.status === 'completed' ? 'alert-info' : 'alert-warn'}">${icon(d.status === 'completed' ? 'lock' : 'clock', { size: 18 })}<div>${esc(d.status === 'completed' ? t('bid.lockCompleted') : t('bid.lockSetup'))}</div></div>`;
 
+  const editingGenName = bf.editingGenName || (bf.editingGenDefault ? t('gen.defaultName') : '');
+  const editingLabel = `${hourLabel(bf.editingHour)} · ${editingGenName}`;
   const editBanner = editing
-    ? `<div class="edit-banner" role="status">${icon('edit', { size: 16 })}<div><strong>${esc(t('bid.editingLabel'))}</strong> ${esc(bf.editingLabel)} <span class="muted">${esc(t('bid.editingHint'))}</span></div><button type="button" class="btn btn-ghost btn-xs" data-action="bid-cancel-edit">${esc(t('common.cancel'))}</button></div>`
+    ? `<div class="edit-banner" role="status">${icon('edit', { size: 16 })}<div><strong>${esc(t('bid.editingLabel'))}</strong> ${esc(editingLabel)} <span class="muted">${esc(t('bid.editingHint'))}</span></div><button type="button" class="btn btn-ghost btn-xs" data-action="bid-cancel-edit">${esc(t('common.cancel'))}</button></div>`
     : '';
 
   const blockRows = blocks.map((block, i) => {

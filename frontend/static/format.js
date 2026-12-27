@@ -262,11 +262,16 @@ export function genStatusTone(status) {
   return 'offline';
 }
 
-export function genStatusLabel(status) {
+/** Dictionary key for a generator status; lets state store it deferred and localize at render. */
+export function genStatusKey(status) {
   const tone = genStatusTone(status);
-  if (tone === 'online') return t('genstatus.online');
-  if (tone === 'maintenance') return t('genstatus.maintenance');
-  return t('genstatus.offline');
+  if (tone === 'online') return 'genstatus.online';
+  if (tone === 'maintenance') return 'genstatus.maintenance';
+  return 'genstatus.offline';
+}
+
+export function genStatusLabel(status) {
+  return t(genStatusKey(status));
 }
 
 export function bidStatusMeta(status) {

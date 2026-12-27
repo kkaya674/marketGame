@@ -69,12 +69,18 @@ the app are relative (`./static/...`).
 - **Bid inputs**: both `,` and `.` are accepted as the decimal separator in both
   languages and are normalized to a JSON number (serialized with `.`) before the
   request; edit mode pre-fills using the active locale's decimal mark.
-- **Backend strings**: known `detail` errors and the stable event description patterns
-  (`Demand volatility detected: max ±X%`, `Generator NAME (TYPE) entering maintenance
-  for N turns`, `Turn N processed: …`) are translated into both languages; unknown
-  messages fall back to the raw server text. Validation and backend errors are stored
-  as deferred messages and resolved at render time, so switching language re-translates
-  visible errors too.
+- **Backend strings**: known `detail` errors — including FastAPI/Pydantic 422 validation
+  details (`field: String should have at most N characters`, `Field required`, …), role
+  and business-rule errors and the demand-service error — plus the stable event
+  description patterns (`Demand volatility detected: max ±X%`,
+  `Generator NAME (TYPE) entering maintenance for N turns`, `Turn N processed: …`) are
+  translated into both languages; unknown messages fall back to the raw server text.
+  Validation and backend errors are stored as deferred messages (raw numbers and status
+  keys are formatted at render time), so switching language re-translates visible errors
+  too. Visible toasts and the bid edit banner are likewise re-rendered on switch.
+- **Form limits**: register accepts 6–72 character passwords, matching the backend
+  schema's 72-character maximum, so a too-long password is a localized client-side error
+  instead of a server 422.
 - **Checks**:
 
 ```bash
