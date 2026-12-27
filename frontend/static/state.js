@@ -1,0 +1,166 @@
+/**
+ * marketGame — client-side state. A single mutable store; views read it,
+ * app.js mutates it and re-renders. No framework, no build step.
+ */
+
+export const SESSION_KEY = 'marketgame.session.v1';
+
+export const SORT_OPTIONS = [
+  { value: 'cash_balance', label: 'Nakit bakiyesi' },
+  { value: 'cumulative_profit', label: 'Kümülatif kâr' },
+  { value: 'market_share', label: 'Piyasa payı' },
+];
+export const SORT_VALUES = SORT_OPTIONS.map((o) => o.value);
+
+export const MAX_BID_BLOCKS = 10;
+
+export function emptyBidErrors() {
+  return {
+    generator: '',
+    form: '',
+    blocks: [{ quantity_mw: '', price_eur_per_mwh: '' }],
+  };
+}
+
+export function createBidForm() {
+  return {
+    generatorId: null,
+    deliveryHour: 1,
+    blocks: [{ quantity_mw: '', price_eur_per_mwh: '' }],
+    errors: emptyBidErrors(),
+    attempted: false,
+    pending: false,
+    generalError: '',
+    editingBidId: null,
+    editingLabel: '',
+  };
+}
+
+/** Reset editing + blocks but keep the selected generator and hour for quick sequential entry. */
+export function resetBidForm(form, { keepContext = true } = {}) {
+  form.blocks = [{ quantity_mw: '', price_eur_per_mwh: '' }];
+  form.errors = emptyBidErrors();
+  form.attempted = false;
+  form.generalError = '';
+  form.editingBidId = null;
+  form.editingLabel = '';
+  form.pending = false;
+  if (!keepContext) {
+    form.generatorId = null;
+    form.deliveryHour = 1;
+  }
+}
+
+export function createAuthState() {
+  return {
+    mode: 'login',
+    login: {
+      username: '',
+      password: '',
+      errors: {},
+      serverError: '',
+      pending: false,
+    },
+    register: {
+      username: '',
+      email: '',
+      password: '',
+      role: 'genco',
+      errors: {},
+      serverError: '',
+      pending: false,
+    },
+  };
+}
+
+export function createCreateForm() {
+  return { name: '', max_turns: '24', errors: {}, serverError: '', pending: false };
+}
+
+export function createLobbyState() {
+  return {
+    games: [],
+    loading: false,
+    loaded: false,
+    refreshing: false,
+    error: null,
+    lastUpdated: null,
+    create: createCreateForm(),
+  };
+}
+
+export function createJoinForm() {
+  return { company_name: '', role: 'genco', errors: {}, serverError: '', pending: false };
+}
+
+export function createGameState(id = null) {
+  return {
+    id,
+    data: null,
+    players: [],
+    playersError: null,
+    myPlayer: null,
+    joined: false,
+    myPlayerLoaded: false,
+    myPlayerError: null,
+    generators: [],
+    bids: [],
+    bidsError: null,
+    bidsAll: [],
+    bidsAllError: null,
+    showHistory: false,
+    results: null,
+    resultsError: null,
+    events: [],
+    eventsError: null,
+    stats: null,
+    statsError: null,
+    leaderboard: null,
+    leaderboardError: null,
+    performance: null,
+    performanceError: null,
+    priceHistory: null,
+    priceHistoryError: null,
+    loading: false,
+    refreshing: false,
+    error: null,
+    lastUpdated: null,
+    sortBy: 'cash_balance',
+  };
+}
+
+export const state = {
+  session: null, // { access_token, token_type, user }
+  user: null,
+  route: { name: 'loading' },
+  redirectAfterAuth: null,
+  auth: createAuthState(),
+  lobby: createLobbyState(),
+  game: createGameState(null),
+  bidForm: createBidForm(),
+  joinForm: null,
+  focusAfterRender: null,
+};
+
+/** Clear all per-user data (used on logout / session expiry). */
+export function clearSessionState() {
+  state.session = null;
+  state.user = null;
+  state.lobby = createLobbyState();
+  state.game = createGameState(null);
+  state.bidForm = createBidForm();
+  state.joinForm = null;
+  state.auth = createAuthState();
+  state.focusAfterRender = null;
+}
+
+/** Set a value in `obj` by dotted path with numeric array indexes ("bidForm.blocks.0.quantity_mw"). */
+export function setByPath(obj, path, value) {
+  const parts = path.split('.');
+  let target = obj;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    target = target[parts[i]];
+    if (target === null || target === undefined) return;
+  }
+  target[parts[parts.length - 1]] = value;
+}
