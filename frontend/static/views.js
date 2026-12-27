@@ -942,10 +942,13 @@ function biddingSection() {
     </section>`;
   }
 
+  // Table mode widens the bid card to col-8 and the bid book to col-4 (align-items: start);
+  // single mode keeps the original col-6 / col-6 layout untouched.
+  const tableMode = !!(state.bulkBid && state.bulkBid.mode === 'table');
   return `<section class="game-section" id="section-teklifler" aria-label="${esc(t('nav.bids'))}">
-    <div class="grid-12">
-      <div class="col-6">${bidFormCard()}</div>
-      <div class="col-6">${bidsListCard()}</div>
+    <div class="grid-12 ${tableMode ? 'bulk-grid' : ''}">
+      <div class="${tableMode ? 'col-8' : 'col-6'}">${bidFormCard()}</div>
+      <div class="${tableMode ? 'col-4' : 'col-6'}">${bidsListCard()}</div>
     </div>
   </section>`;
 }
@@ -958,13 +961,344 @@ function genOptionLabel(gen) {
   return base;
 }
 
+/** Shortcut modifier label: ⌘ on Apple platforms, Ctrl elsewhere (used in hint + kbd chip). */
+function modKey() {
+  try {
+    const nav = typeof navigator !== 'undefined' ? navigator : null;
+    const platform = (nav && ((nav.userAgentData && nav.userAgentData.platform) || nav.platform)) || '';
+    return /mac|iphone|ipad|ipod/i.test(platform) ? '⌘' : 'Ctrl';
+  } catch (_err) {
+    return 'Ctrl';
+  }
+}
+
+/** Segmented Single hour / Daily Table tablist under the bid card head. */
+function bidModeTabs(mode) {
+  const tableMode = mode === 'table';
+  const tab = (key, id, label, iconName, selected, extra = '') => `<button type="button" role="tab" id="${id}" class="mode-tab ${selected ? 'is-active' : ''}" aria-selected="${selected}" aria-controls="bid-panel-${key}" tabindex="${selected ? '0' : '-1'}" data-action="bulk-mode" data-mode="${key}"${extra}>${icon(iconName, { size: 15 })}<span>${esc(label)}</span>${key === 'table' ? '<span class="mode-tab-count" aria-hidden="true">24</span>' : ''}</button>`;
+  return `<div class="mode-tabs" role="tablist" aria-label="${esc(t('bid.modeLabel'))}">
+    ${tab('single', 'bid-tab-single', t('bid.modeSingle'), 'clock', !tableMode)}
+    ${tab('table', 'bid-tab-table', t('bid.modeTable'), 'list', tableMode, ` title="${esc(t('bid.modeTableHint'))}"`)}
+  </div>`;
+}
+
+/** Shared generator selector + context line used by both bid entry panels. */
+function bidGeneratorField({ gens, selected, error, disabled }) {
+  const genContext = selected
+    ? `<p class="gen-context">${icon(genIconName(selected.gen_type), { size: 14 })}<span>${esc(t('bid.genContext', {
+        capacity: formatMw(selected.capacity_mw, 0),
+        usable: formatMw((num(selected.capacity_mw) ?? 0) * (num(selected.availability) ?? 0), 1),
+        availability: formatPercent((num(selected.availability) ?? 0) * 100, 0),
+        cost: formatPrice(selected.marginal_cost),
+        status: genStatusLabel(selected.status),
+      }))}</span></p>`
+    : '';
+  return `<div class="field bid-gen-field">
+    <label class="field-label" for="bid-generator">${esc(t('bid.generator'))}</label>
+    <select class="input select ${error ? 'is-invalid' : ''}" id="bid-generator" data-change="bid-generator" aria-invalid="${!!error}" ${describedBy(error ? 'bid-generator-err' : '')} ${disabled || !gens.length ? 'disabled' : ''}>
+      ${gens.length ? '' : `<option value="">${esc(t('bid.noGenerators'))}</option>`}
+      ${gens.map((gen) => `<option value="${esc(gen.id)}" ${Number(gen.id) === Number(state.bidForm.generatorId) ? 'selected' : ''} ${genStatusTone(gen.status) !== 'online' ? 'disabled' : ''}>${esc(genOptionLabel(gen))}</option>`).join('')}
+    </select>
+    ${error ? fieldError('bid-generator-err', error) : ''}
+    ${genContext}
+  </div>`;
+}
+
+/* ---- Bulk bid table (Daily Table) helpers — shared with app.js ---- */
+
+/**
+ * Baseline-relative state of one table row:
+ *  empty     — no baseline, both inputs blank
+ *  existing  — single-block baseline, inputs still match it (not submitted)
+ *  changed   — single-block baseline, values differ (submitted)
+ *  new       — no baseline, both inputs filled (submitted)
+ *  multi     — multi-block baseline, inputs left blank (untouched, not cancelled)
+ *  replaced  — multi-block baseline, user filled the row (submitted as single block)
+ *  cleared   — single-block baseline with both inputs emptied (cancel_hours)
+ *  partial   — only one of quantity/price filled (validation error)
+ */
+export function bulkRowState(bulk, h) {
+  const row = (bulk.rows && bulk.rows[h]) || { quantity_mw: '', price_eur_per_mwh: '' };
+  const base = (bulk.baseline && bulk.baseline[h]) || { kind: 'none' };
+  const qRaw = String(row.quantity_mw ?? '').trim();
+  const pRaw = String(row.price_eur_per_mwh ?? '').trim();
+  const qEmpty = qRaw === '';
+  const pEmpty = pRaw === '';
+  if (qEmpty && pEmpty) {
+    if (base.kind === 'single') return 'cleared';
+    if (base.kind === 'multi') return 'multi';
+    return 'empty';
+  }
+  if (qEmpty || pEmpty) return 'partial';
+  const q = parseLocaleNumber(qRaw);
+  const p = parseLocaleNumber(pRaw);
+  if (base.kind === 'single' && q !== null && p !== null) {
+    const bq = num(base.quantity_mw);
+    const bp = num(base.price_eur_per_mwh);
+    const same = bq !== null && bp !== null && Math.abs(q - bq) < 1e-9 && Math.abs(p - bp) < 1e-9;
+    return same ? 'existing' : 'changed';
+  }
+  if (base.kind === 'multi') return 'replaced';
+  return 'new';
+}
+
+/** Internal row state → visible order-blotter state (spec §2.2). */
+const BULK_DISPLAY_STATE = {
+  existing: 'active',
+  changed: 'changed',
+  new: 'new',
+  replaced: 'new',
+  multi: 'multi',
+  cleared: 'cancel',
+  empty: 'empty',
+};
+
+const BULK_STATE_WORD = {
+  active: 'Active',
+  changed: 'Changed',
+  new: 'New',
+  cancel: 'Cancel',
+  multi: 'Multi',
+  error: 'Error',
+};
+
+function bulkErrorsVisible(bulk, h) {
+  return !!bulk.attempted || !!(bulk.blurred && bulk.blurred[h]);
+}
+
+function bulkSelectedGen() {
+  const g = state.game;
+  const gens = Array.isArray(g.generators) ? g.generators : [];
+  return gens.find((x) => Number(x.id) === Number(state.bidForm.generatorId)) || null;
+}
+
+function bulkCellErrorInner(message) {
+  const text = localizeMessage(message);
+  if (!text) return '';
+  return `${icon('alert', { size: 12 })}<span>${esc(text)}</span>`;
+}
+
+function bulkWarnInner() {
+  const gen = bulkSelectedGen();
+  const avail = gen ? (num(gen.capacity_mw) ?? 0) * (num(gen.availability) ?? 0) : 0;
+  return `${icon('info', { size: 12 })}<span>${esc(t('v.bulk.overAvail', { avail: formatNumber(avail, 1) }))}</span>`;
+}
+
+/**
+ * Everything needed to render or in-place patch one table row: data-state, hour-cell
+ * micro-label + tooltip, aria attributes, cell error/warning text. Reads state.bulkBid.
+ */
+export function bulkRowPatch(h) {
+  const bulk = state.bulkBid;
+  const raw = bulkRowState(bulk, h);
+  const errs = (bulk.errors && bulk.errors[h]) || { quantity_mw: null, price_eur_per_mwh: null, warn: false };
+  const visible = bulkErrorsVisible(bulk, h);
+  const base = (bulk.baseline && bulk.baseline[h]) || { kind: 'none' };
+  const qShown = visible && !!errs.quantity_mw;
+  const pShown = visible && !!errs.price_eur_per_mwh;
+  const wShown = visible && !!errs.warn && !qShown;
+
+  let stateName;
+  if (qShown || pShown) stateName = 'error';
+  else if (raw === 'partial') stateName = base.kind === 'single' ? 'changed' : 'new';
+  else stateName = BULK_DISPLAY_STATE[raw] || 'empty';
+
+  const word = BULK_STATE_WORD[stateName];
+  const label = word ? t(`bulk.state${word}`) : '';
+  const tip = stateName === 'error' || stateName === 'empty' ? '' : t(`bulk.state${word}Tip`);
+  const stateHtml = stateName !== 'empty'
+    ? `<span class="bulk-state bulk-state-${stateName}"${stateName === 'multi' ? ` title="${esc(t('bulk.stateMultiTip'))}"` : ''}>${esc(label)}</span>`
+    : '';
+
+  // Untouched multi-block rows point assistive tech at the footnote explaining the replace rule.
+  const multiNote = raw === 'multi';
+  const qDesc = [];
+  if (qShown) qDesc.push(`bulk-qty-${h}-err`);
+  if (wShown) qDesc.push(`bulk-qty-${h}-warn`);
+  if (multiNote) qDesc.push('bulk-multi-note');
+  const pDesc = [];
+  if (pShown) pDesc.push(`bulk-price-${h}-err`);
+  if (multiNote) pDesc.push('bulk-multi-note');
+
+  const row = (bulk.rows && bulk.rows[h]) || { quantity_mw: '', price_eur_per_mwh: '' };
+  const empty = String(row.quantity_mw ?? '').trim() === '' && String(row.price_eur_per_mwh ?? '').trim() === '';
+  return {
+    state: stateName,
+    stateHtml,
+    tip,
+    qtyInvalid: qShown,
+    priceInvalid: pShown,
+    qtyDescribedBy: qDesc.join(' '),
+    priceDescribedBy: pDesc.join(' '),
+    qtyErrorHtml: qShown ? bulkCellErrorInner(errs.quantity_mw) : '',
+    priceErrorHtml: pShown ? bulkCellErrorInner(errs.price_eur_per_mwh) : '',
+    warnHtml: wShown ? bulkWarnInner() : '',
+    clearDisabled: empty,
+  };
+}
+
+function bulkCountErrorCells(bulk) {
+  let n = 0;
+  for (const h of HOURS) {
+    const e = (bulk.errors && bulk.errors[h]) || {};
+    if (e.quantity_mw) n += 1;
+    if (e.price_eur_per_mwh) n += 1;
+  }
+  return n;
+}
+
+/**
+ * Live ticket data: totals (filled hours / energy / est. revenue), per-segment change
+ * summary, error strip text, save / fill-down / clear-all enabled states and labels.
+ */
+function bulkComputeSummary() {
+  const g = state.game;
+  const d = g.data || {};
+  const bulk = state.bulkBid;
+  const inProgress = d.status === 'in_progress';
+  const gen = bulkSelectedGen();
+  let filled = 0;
+  let totalMwh = 0;
+  let totalRev = 0;
+  let saveCount = 0;
+  let cancelCount = 0;
+  let singleCount = 0;
+  let multiCount = 0;
+  let anyText = false;
+  for (const h of HOURS) {
+    const row = (bulk.rows && bulk.rows[h]) || { quantity_mw: '', price_eur_per_mwh: '' };
+    const st = bulkRowState(bulk, h);
+    const base = bulk.baseline && bulk.baseline[h];
+    if (base && base.kind === 'single') singleCount += 1;
+    if (base && base.kind === 'multi') multiCount += 1;
+    const qRaw = String(row.quantity_mw ?? '').trim();
+    const pRaw = String(row.price_eur_per_mwh ?? '').trim();
+    if (qRaw !== '' || pRaw !== '') anyText = true;
+    if (st === 'new' || st === 'changed' || st === 'replaced') saveCount += 1;
+    else if (st === 'cleared') cancelCount += 1;
+    if (qRaw !== '' && pRaw !== '') {
+      const q = parseLocaleNumber(qRaw);
+      const p = parseLocaleNumber(pRaw);
+      if (q !== null && p !== null) {
+        filled += 1;
+        totalMwh += q;
+        totalRev += q * p;
+      }
+    }
+  }
+  const mwhRounded = Math.round(totalMwh * 10) / 10;
+  const mwhDigits = Number.isInteger(mwhRounded) ? 0 : 1;
+  const totalsHtml = `<strong>${esc(t('bulk.summaryHours', { filled: formatNumber(filled, 0) }))}</strong><span class="sep" aria-hidden="true">·</span><span>${esc(formatMwh(mwhRounded, mwhDigits))}</span><span class="sep" aria-hidden="true">·</span><span>~${esc(formatMoney(totalRev, 0))}</span>`;
+
+  const changeParts = [];
+  if (saveCount > 0) {
+    changeParts.push(`<span class="is-save">${esc(saveCount === 1 ? t('bulk.changesRowsOne') : t('bulk.changesRows', { count: formatNumber(saveCount, 0) }))}</span>`);
+  }
+  if (cancelCount > 0) {
+    changeParts.push(`<span class="is-cancel">${esc(cancelCount === 1 ? t('bulk.changesCancelOne') : t('bulk.changesCancel', { count: formatNumber(cancelCount, 0) }))}</span>`);
+  }
+  const changesHtml = changeParts.length ? changeParts.join(' ') : `<span class="is-none">${esc(t('bulk.changesNone'))}</span>`;
+
+  const errorCells = bulkCountErrorCells(bulk);
+  const errorCount = errorCells + (bulk.generatorError && errorCells === 0 ? 1 : 0);
+  const errbarText = errorCount > 0
+    ? t(errorCount === 1 ? 'bulk.errorSummaryOne' : 'bulk.errorSummary', { count: formatNumber(errorCount, 0) })
+    : '';
+
+  const pending = !!bulk.pending;
+  const activeCell = bulk.activeCell;
+  const activeHour = activeCell && Number.isInteger(activeCell.hour) ? activeCell.hour : null;
+  const canFill = !pending && inProgress && activeHour !== null && activeHour >= 1 && activeHour < 24;
+  const fillDownAria = canFill
+    ? t('bulk.fillDownAria', { hour: pad2(activeHour), from: pad2(activeHour + 1), to: '24' })
+    : t('bulk.fillDown');
+
+  // Primary action: rows to save first; cancel-only edits swap to "Save cancellations (M)".
+  const saveDisabled = pending || !inProgress || !(saveCount > 0 || cancelCount > 0);
+  const saveLabel = pending
+    ? t('bulk.saving')
+    : saveCount > 0
+      ? t('bulk.save', { count: formatNumber(saveCount, 0) })
+      : cancelCount > 0
+        ? t('bulk.saveCancel', { count: formatNumber(cancelCount, 0) })
+        : t('bulk.save', { count: 0 });
+  const saveAria = t('bulk.saveAria', { rows: formatNumber(saveCount, 0), cancels: formatNumber(cancelCount, 0) });
+
+  return {
+    filled,
+    saveCount,
+    cancelCount,
+    singleCount,
+    multiCount,
+    emptyHint: !!gen && singleCount + multiCount === 0,
+    totalsHtml,
+    changesHtml,
+    errorCount,
+    errbarText,
+    saveDisabled,
+    saveLabel,
+    saveAria,
+    fillDownDisabled: !canFill,
+    fillDownAria,
+    clearAllDisabled: pending || !inProgress || !(anyText || singleCount > 0),
+    toolbarLocked: pending || !inProgress,
+  };
+}
+
+/** Footer + toolbar patch payload for in-place DOM updates (no full re-render). */
+export function bulkFooterPatch() {
+  const s = bulkComputeSummary();
+  return {
+    totalsHtml: s.totalsHtml,
+    changesHtml: s.changesHtml,
+    errbarHidden: s.errorCount === 0,
+    errbarText: s.errbarText,
+    saveDisabled: s.saveDisabled,
+    saveLabel: s.saveLabel,
+    saveAria: s.saveAria,
+    fillDownDisabled: s.fillDownDisabled,
+    fillDownAria: s.fillDownAria,
+    clearAllDisabled: s.clearAllDisabled,
+    toolbarLocked: s.toolbarLocked,
+  };
+}
+
+function bulkRowHtml(h) {
+  const bulk = state.bulkBid;
+  const row = (bulk.rows && bulk.rows[h]) || { quantity_mw: '', price_eur_per_mwh: '' };
+  const p = bulkRowPatch(h);
+  const hour = pad2(h);
+  const inputBase = 'type="text" inputmode="decimal" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"';
+  return `<tr class="bulk-row" data-hour="${h}" data-bulk-row="${h}" data-state="${p.state}">
+    <th scope="row" class="bulk-hour-cell"${p.tip ? ` title="${esc(p.tip)}"` : ''}>
+      <span class="sr-only">${esc(hourLabel(h))}</span>
+      <span class="bulk-hour" aria-hidden="true">${hour}</span>
+      <span class="bulk-state-slot" id="bulk-row-state-${h}" ${p.stateHtml ? '' : 'hidden'}>${p.stateHtml}</span>
+    </th>
+    <td class="bulk-cell bulk-cell-qty">
+      <input class="bulk-input" id="bulk-qty-${h}" ${inputBase} value="${esc(row.quantity_mw)}" data-bulk-field="qty" data-bulk-hour="${h}" aria-label="${esc(t('bulk.qtyAria', { hour }))}"${p.qtyInvalid ? ' aria-invalid="true"' : ''} ${describedBy(p.qtyDescribedBy)}>
+      <p class="bulk-cell-err" id="bulk-qty-${h}-err" ${p.qtyErrorHtml ? '' : 'hidden'}>${p.qtyErrorHtml}</p>
+      <p class="bulk-cell-err bulk-cell-warn" id="bulk-qty-${h}-warn" ${p.warnHtml ? '' : 'hidden'}>${p.warnHtml}</p>
+    </td>
+    <td class="bulk-cell bulk-cell-price">
+      <input class="bulk-input" id="bulk-price-${h}" ${inputBase} value="${esc(row.price_eur_per_mwh)}" data-bulk-field="price" data-bulk-hour="${h}" aria-label="${esc(t('bulk.priceAria', { hour }))}"${p.priceInvalid ? ' aria-invalid="true"' : ''} ${describedBy(p.priceDescribedBy)}>
+      <p class="bulk-cell-err" id="bulk-price-${h}-err" ${p.priceErrorHtml ? '' : 'hidden'}>${p.priceErrorHtml}</p>
+    </td>
+    <td class="bulk-cell-act">
+      <button type="button" class="icon-btn icon-btn-danger bulk-clear" id="bulk-clear-${h}" data-action="bulk-clear-row" data-hour="${h}" tabindex="-1" aria-label="${esc(t('bulk.clearRowAria', { hour }))}" title="${esc(t('bulk.clearRow'))}" ${p.clearDisabled ? 'disabled' : ''}>${icon('trash', { size: 15 })}</button>
+    </td>
+  </tr>`;
+}
+
 function bidFormCard() {
   const g = state.game;
   const d = g.data;
   const bf = state.bidForm;
+  const bulk = state.bulkBid;
   const inProgress = d.status === 'in_progress';
   const gens = Array.isArray(g.generators) ? g.generators : [];
   const selected = gens.find((x) => Number(x.id) === Number(bf.generatorId)) || null;
+  const tableMode = !!bulk && bulk.mode === 'table';
   const err = bf.errors || { generator: '', form: '', blocks: [] };
   const blocks = Array.isArray(bf.blocks) && bf.blocks.length ? bf.blocks : [{ quantity_mw: '', price_eur_per_mwh: '' }];
   const editing = !!bf.editingBidId;
@@ -972,7 +1306,15 @@ function bidFormCard() {
     (g.bids || []).filter((b) => b && Number(b.generator_id) === Number(bf.generatorId)).map((b) => Number(b.delivery_hour))
   );
 
+  const cardHead = `<div class="card-head">
+      <div>
+        <p class="eyebrow">${esc(t('bid.eyebrow'))}</p>
+        <h2 class="card-title" id="bid-form-heading">${esc(t('bid.title'))}</h2>
+      </div>
+      <span class="card-icon tone-amber" aria-hidden="true">${icon(tableMode ? 'layers' : 'send', { size: 20 })}</span>
+    </div>`;
   const lockNotice = inProgress ? '' : `<div class="alert ${d.status === 'completed' ? 'alert-info' : 'alert-warn'}">${icon(d.status === 'completed' ? 'lock' : 'clock', { size: 18 })}<div>${esc(d.status === 'completed' ? t('bid.lockCompleted') : t('bid.lockSetup'))}</div></div>`;
+  const tabs = bidModeTabs(tableMode ? 'table' : 'single');
 
   const editingGenName = bf.editingGenName || (bf.editingGenDefault ? t('gen.defaultName') : '');
   const editingLabel = `${hourLabel(bf.editingHour)} · ${editingGenName}`;
@@ -980,6 +1322,15 @@ function bidFormCard() {
     ? `<div class="edit-banner" role="status">${icon('edit', { size: 16 })}<div><strong>${esc(t('bid.editingLabel'))}</strong> ${esc(editingLabel)} <span class="muted">${esc(t('bid.editingHint'))}</span></div><button type="button" class="btn btn-ghost btn-xs" data-action="bid-cancel-edit">${esc(t('common.cancel'))}</button></div>`
     : '';
 
+  // Shared general error banner slot: the active mode's last server error.
+  const bannerMsg = tableMode ? bulk.generalError : bf.generalError;
+  const banner = bannerMsg
+    ? `<div class="alert alert-error" role="alert">${icon('alert', { size: 18 })}<div>${esc(localizeMessage(bannerMsg))}</div></div>`
+    : '';
+  const genError = tableMode ? bulk.generatorError : err.generator;
+  const genField = bidGeneratorField({ gens, selected, error: genError, disabled: !inProgress });
+
+  /* ---- single-hour panel (existing behaviour, untouched markup) ---- */
   const blockRows = blocks.map((block, i) => {
     const qErr = (err.blocks && err.blocks[i] && err.blocks[i].quantity_mw) || '';
     const pErr = (err.blocks && err.blocks[i] && err.blocks[i].price_eur_per_mwh) || '';
@@ -1012,70 +1363,109 @@ function bidFormCard() {
     return `<button type="button" id="hour-btn-${h}" class="hour-btn ${active ? 'is-active' : ''} ${hasBid ? 'has-bid' : ''}" data-action="bid-hour" data-hour="${h}" aria-pressed="${active}" aria-label="${esc(aria)}">${pad2(h)}</button>`;
   }).join('');
 
-  const genContext = selected
-    ? `<p class="gen-context">${icon(genIconName(selected.gen_type), { size: 14 })}<span>${esc(t('bid.genContext', {
-        capacity: formatMw(selected.capacity_mw, 0),
-        usable: formatMw((num(selected.capacity_mw) ?? 0) * (num(selected.availability) ?? 0), 1),
-        availability: formatPercent((num(selected.availability) ?? 0) * 100, 0),
-        cost: formatPrice(selected.marginal_cost),
-        status: genStatusLabel(selected.status),
-      }))}</span></p>`
+  /* ---- Daily Table panel (order blotter + sticky ticket bar) ---- */
+  const s = bulkComputeSummary();
+  const mod = modKey();
+  const rowsHtml = HOURS.map((h) => bulkRowHtml(h)).join('');
+  const emptyHint = s.emptyHint
+    ? `<p class="bulk-emptyhint">${icon('info', { size: 15 })}<span>${esc(t('bulk.emptyNoBids'))}</span></p>`
     : '';
+  const saveIcon = bulk.pending ? spinner('spinner-sm') : icon('checkSimple', { size: 16 });
+  const kbd = mod === '⌘' ? '⌘D' : 'Ctrl+D';
+  const fillTitle = s.fillDownDisabled ? t('bulk.fillDown') : s.fillDownAria;
 
-  return `<section class="card bid-form-card" aria-labelledby="bid-form-heading">
-    <div class="card-head">
-      <div>
-        <p class="eyebrow">${esc(t('bid.eyebrow'))}</p>
-        <h2 class="card-title" id="bid-form-heading">${esc(t('bid.title'))}</h2>
-      </div>
-      <span class="card-icon tone-amber" aria-hidden="true">${icon('send', { size: 20 })}</span>
-    </div>
-    <form class="bid-form" data-form="bid" novalidate aria-labelledby="bid-form-heading">
+  return `<section class="card bid-form-card ${tableMode ? 'bid-form-card-table' : ''}" aria-labelledby="bid-form-heading">
+    ${cardHead}
+    ${tabs}
+    <form class="bid-form bid-form-shared" data-form="bid" novalidate aria-labelledby="bid-form-heading">
       ${lockNotice}
       ${editBanner}
-      ${bf.generalError ? `<div class="alert alert-error" role="alert">${icon('alert', { size: 18 })}<div>${esc(localizeMessage(bf.generalError))}</div></div>` : ''}
-      <p class="hint-strip">${icon('info', { size: 15 })}<span>${esc(t('bid.hint'))}</span></p>
-      <fieldset class="bid-fieldset" ${inProgress ? '' : 'disabled'}>
-        <legend class="sr-only">${esc(t('bid.legend'))}</legend>
-        <div class="field">
-          <label class="field-label" for="bid-generator">${esc(t('bid.generator'))}</label>
-          <select class="input select ${err.generator ? 'is-invalid' : ''}" id="bid-generator" data-bind="bidForm.generatorId" data-change="bid-generator" aria-invalid="${!!err.generator}" ${describedBy(err.generator ? 'bid-generator-err' : '')} ${gens.length ? '' : 'disabled'}>
-            ${gens.length ? '' : `<option value="">${esc(t('bid.noGenerators'))}</option>`}
-            ${gens.map((gen) => `<option value="${esc(gen.id)}" ${Number(gen.id) === Number(bf.generatorId) ? 'selected' : ''} ${genStatusTone(gen.status) !== 'online' ? 'disabled' : ''}>${esc(genOptionLabel(gen))}</option>`).join('')}
-          </select>
-          ${err.generator ? fieldError('bid-generator-err', err.generator) : ''}
-          ${genContext}
-        </div>
-
-        <div class="field">
-          <div class="field-label-row">
-            <span class="field-label" id="bid-hour-label">${esc(t('bid.hourLabel'))}</span>
-            <span class="hour-legend"><i class="hour-dot" aria-hidden="true"></i> ${esc(t('bid.hourLegend'))}</span>
+      ${banner}
+      ${genField}
+      <div class="bid-panel" id="bid-panel-single" role="tabpanel" aria-labelledby="bid-tab-single" ${tableMode ? 'hidden' : ''}>
+        <fieldset class="bid-fieldset" ${inProgress ? '' : 'disabled'}>
+          <legend class="sr-only">${esc(t('bid.legend'))}</legend>
+          <p class="hint-strip">${icon('info', { size: 15 })}<span>${esc(t('bid.hint'))}</span></p>
+          <div class="field">
+            <div class="field-label-row">
+              <span class="field-label" id="bid-hour-label">${esc(t('bid.hourLabel'))}</span>
+              <span class="hour-legend"><i class="hour-dot" aria-hidden="true"></i> ${esc(t('bid.hourLegend'))}</span>
+            </div>
+            <div class="hour-grid" role="group" aria-labelledby="bid-hour-label">
+              ${hoursHtml}
+            </div>
           </div>
-          <div class="hour-grid" role="group" aria-labelledby="bid-hour-label">
-            ${hoursHtml}
-          </div>
-        </div>
 
-        <div class="field">
-          <div class="blocks-head" aria-hidden="true"><span>#</span><span>${esc(t('bid.qtyCol'))}</span><span>${esc(t('bid.priceCol'))}</span><span></span></div>
-          <div class="blocks-list">${blockRows}</div>
-          <div class="blocks-foot">
-            <button type="button" class="btn btn-ghost btn-sm" data-action="bid-add-block" ${blocks.length >= MAX_BID_BLOCKS ? 'disabled' : ''}>${icon('plus', { size: 15 })}<span>${esc(t('bid.addBlock'))}</span><span class="muted">(${blocks.length}/${MAX_BID_BLOCKS})</span></button>
-            <div class="bid-total" id="bid-total">${bidTotalsHtml(selected, blocks)}</div>
+          <div class="field">
+            <div class="blocks-head" aria-hidden="true"><span>#</span><span>${esc(t('bid.qtyCol'))}</span><span>${esc(t('bid.priceCol'))}</span><span></span></div>
+            <div class="blocks-list">${blockRows}</div>
+            <div class="blocks-foot">
+              <button type="button" class="btn btn-ghost btn-sm" data-action="bid-add-block" ${blocks.length >= MAX_BID_BLOCKS ? 'disabled' : ''}>${icon('plus', { size: 15 })}<span>${esc(t('bid.addBlock'))}</span><span class="muted">(${blocks.length}/${MAX_BID_BLOCKS})</span></button>
+              <div class="bid-total" id="bid-total">${bidTotalsHtml(selected, blocks)}</div>
+            </div>
+            <p class="field-hint">${esc(t('bid.rulesHint'))}</p>
+            ${err.form ? `<p class="field-error" role="alert">${icon('alert', { size: 14 })}<span>${esc(localizeMessage(err.form))}</span></p>` : ''}
           </div>
-          <p class="field-hint">${esc(t('bid.rulesHint'))}</p>
-          ${err.form ? `<p class="field-error" role="alert">${icon('alert', { size: 14 })}<span>${esc(localizeMessage(err.form))}</span></p>` : ''}
-        </div>
 
-        <div class="bid-actions">
-          <button type="submit" class="btn btn-primary btn-lg" id="bid-submit" ${bf.pending ? 'disabled' : ''}>
-            ${bf.pending ? `${spinner('spinner-sm')}<span>${esc(t('bid.submitting'))}</span>` : `${icon(editing ? 'checkSimple' : 'send', { size: 16 })}<span>${esc(editing ? t('bid.update') : t('bid.submit'))}</span>`}
-          </button>
-          <button type="button" class="btn btn-ghost" data-action="bid-reset" ${bf.pending ? 'disabled' : ''}>${icon('refresh', { size: 15 })}<span>${esc(t('bid.reset'))}</span></button>
-        </div>
-        <p class="bid-form-note">${esc(editing ? t('bid.updateNote') : t('bid.submitNote'))}</p>
-      </fieldset>
+          <div class="bid-actions">
+            <button type="submit" class="btn btn-primary btn-lg" id="bid-submit" ${bf.pending ? 'disabled' : ''}>
+              ${bf.pending ? `${spinner('spinner-sm')}<span>${esc(t('bid.submitting'))}</span>` : `${icon(editing ? 'checkSimple' : 'send', { size: 16 })}<span>${esc(editing ? t('bid.update') : t('bid.submit'))}</span>`}
+            </button>
+            <button type="button" class="btn btn-ghost" data-action="bid-reset" ${bf.pending ? 'disabled' : ''}>${icon('refresh', { size: 15 })}<span>${esc(t('bid.reset'))}</span></button>
+          </div>
+          <p class="bid-form-note">${esc(editing ? t('bid.updateNote') : t('bid.submitNote'))}</p>
+        </fieldset>
+      </div>
+
+      <div class="bid-panel bulk-panel" id="bid-panel-table" role="tabpanel" aria-labelledby="bid-tab-table" ${tableMode ? '' : 'hidden'}>
+        <fieldset class="bid-fieldset bulk-fieldset" ${inProgress && !bulk.pending ? '' : 'disabled'}>
+          <legend class="sr-only">${esc(t('bulk.legend'))}</legend>
+          ${emptyHint}
+          <div class="bulk-sheet">
+            <div class="bulk-toolbar" role="group" aria-label="${esc(t('bulk.toolbarAria'))}">
+              <p class="bulk-hint" id="bulk-paste-hint">${icon('info', { size: 15 })}<span>${esc(t('bulk.hint', { mod }))}</span></p>
+              <div class="bulk-tools">
+                <button type="button" class="btn btn-secondary btn-sm" id="bulk-fill-down" data-action="bulk-fill-down" aria-label="${esc(s.fillDownAria)}" title="${esc(fillTitle)}" ${s.fillDownDisabled ? 'disabled' : ''}>${icon('arrowDown', { size: 15 })}<span>${esc(t('bulk.fillDown'))}</span><kbd class="kbd" aria-hidden="true">${esc(kbd)}</kbd></button>
+                <button type="button" class="btn btn-ghost btn-sm btn-ghost-danger" id="bulk-clear-all" data-action="bulk-clear-all" ${s.clearAllDisabled ? 'disabled' : ''}>${icon('trash', { size: 15 })}<span>${esc(t('bulk.clearAll'))}</span></button>
+              </div>
+            </div>
+            <div class="bulk-scroll" id="bulk-scroll" role="region" tabindex="0" aria-label="${esc(t('bulk.regionAria'))}" aria-describedby="bulk-paste-hint">
+              <table class="bulk-table">
+                <caption class="sr-only">${esc(t('bulk.caption'))}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" class="bulk-col-hour">${esc(t('bulk.colHour'))}</th>
+                    <th scope="col" class="bulk-col-qty">${esc(t('bid.qtyCol'))}</th>
+                    <th scope="col" class="bulk-col-price">${esc(t('bid.priceCol'))}</th>
+                    <th scope="col" class="bulk-col-act"><span class="sr-only">${esc(t('bulk.colActions'))}</span></th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>
+            <div class="bulk-savebar" id="bulk-savebar">
+              <div class="bulk-errbar" id="bulk-errbar" role="alert" ${s.errorCount ? '' : 'hidden'}>
+                ${icon('alert', { size: 16 })}
+                <span id="bulk-errbar-text">${esc(s.errbarText)}</span>
+                <button type="button" class="btn btn-ghost btn-xs" id="bulk-go-first-error" data-action="bulk-first-error">${esc(t('bulk.goFirstError'))}</button>
+              </div>
+              <div class="bulk-savebar-main">
+                <p class="bulk-totals" id="bulk-totals">${s.totalsHtml}</p>
+                <button type="button" class="btn btn-primary btn-lg bulk-save-btn" id="bulk-save" data-action="bulk-save" aria-label="${esc(s.saveAria)}" ${s.saveDisabled ? 'disabled' : ''}>
+                  <span class="bulk-save-icon" aria-hidden="true">${saveIcon}</span>
+                  <span id="bulk-save-label">${esc(s.saveLabel)}</span>
+                </button>
+              </div>
+              <p class="bulk-changes" id="bulk-changes">${s.changesHtml}</p>
+            </div>
+          </div>
+          <div class="bulk-notes">
+            <p id="bulk-multi-note">${icon('info', { size: 14 })}<span>${esc(t('bulk.footnoteMulti'))}</span></p>
+            <p id="bulk-paste-note">${icon('info', { size: 14 })}<span>${esc(t('bulk.footnotePaste'))}</span></p>
+          </div>
+          <p id="bulk-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+        </fieldset>
+      </div>
     </form>
   </section>`;
 }

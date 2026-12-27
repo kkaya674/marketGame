@@ -10,6 +10,67 @@ export const SORT_VALUES = ['cash_balance', 'cumulative_profit', 'market_share']
 
 export const MAX_BID_BLOCKS = 10;
 
+/** Delivery hours of the bulk bid table (fixed 1..24, mirrors the backend contract). */
+export const BULK_HOURS = Array.from({ length: 24 }, (_, i) => i + 1);
+
+function emptyBulkRow() {
+  return { quantity_mw: '', price_eur_per_mwh: '' };
+}
+
+function emptyBulkBaseline() {
+  return { kind: 'none', bidId: null, blockCount: 0 };
+}
+
+function emptyBulkRowErrors() {
+  return { quantity_mw: null, price_eur_per_mwh: null, warn: false };
+}
+
+/**
+ * State for the Excel-like "Daily Table" bulk bid mode (TES-80).
+ * - `mode`: 'single' (default, existing form) | 'table'
+ * - `rows[1..24]`: raw text values ({ quantity_mw, price_eur_per_mwh }); numbers are
+ *   parsed with parseLocaleNumber at validation/payload time (comma and dot accepted).
+ * - `baseline[1..24]`: server-side active bid snapshot per hour:
+ *   `{ kind: 'none' | 'single' | 'multi', bidId, blockCount, quantity_mw?, price_eur_per_mwh? }`
+ * - `errors[1..24]`: deferred dictionary refs `{ quantity_mw, price_eur_per_mwh, warn }`
+ *   (re-translated at render time).
+ * - `touched[1..24]`: the user typed/pasted/cleared this row since the last explicit
+ *   rebind; silent refreshes never overwrite touched rows.
+ * - `blurred[1..24]`: row was left/blurred; controls when cell errors become visible
+ *   before the first save attempt.
+ * - `activeCell`: `{ hour, field }` of the last focused grid cell ('qty' | 'price') —
+ *   anchors "Fill down" and its aria-label while focus sits on a toolbar button.
+ */
+export function createBulkBidState() {
+  const rows = {};
+  const baseline = {};
+  const errors = {};
+  const touched = {};
+  const blurred = {};
+  for (const h of BULK_HOURS) {
+    rows[h] = emptyBulkRow();
+    baseline[h] = emptyBulkBaseline();
+    errors[h] = emptyBulkRowErrors();
+    touched[h] = false;
+    blurred[h] = false;
+  }
+  return {
+    mode: 'single',
+    generatorId: null,
+    bound: false,
+    rows,
+    baseline,
+    errors,
+    touched,
+    blurred,
+    generatorError: null,
+    pending: false,
+    generalError: null,
+    attempted: false,
+    activeCell: null,
+  };
+}
+
 export function emptyBidErrors() {
   return {
     generator: '',
@@ -139,6 +200,7 @@ export const state = {
   lobby: createLobbyState(),
   game: createGameState(null),
   bidForm: createBidForm(),
+  bulkBid: createBulkBidState(),
   joinForm: null,
   focusAfterRender: null,
 };
@@ -150,6 +212,7 @@ export function clearSessionState() {
   state.lobby = createLobbyState();
   state.game = createGameState(null);
   state.bidForm = createBidForm();
+  state.bulkBid = createBulkBidState();
   state.joinForm = null;
   state.auth = createAuthState();
   state.focusAfterRender = null;

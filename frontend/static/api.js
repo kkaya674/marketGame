@@ -193,6 +193,7 @@ export const api = {
 
   // Market
   submitBid: (payload) => request('/market/bids/submit', { method: 'POST', json: payload }),
+  bulkSubmit: (payload) => request('/market/bids/bulk', { method: 'POST', json: payload }),
   listBids: (gameId, status = 'active') =>
     request('/market/bids', { query: { game_id: gameId, status } }),
   deleteBid: (bidId) => request(`/market/bids/${encodeURIComponent(bidId)}`, { method: 'DELETE' }),
