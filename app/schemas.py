@@ -214,6 +214,23 @@ class BidSubmitSchema(BaseModel):
     blocks: List[BidBlockSchema]
 
 
+class BulkBidRowSchema(BaseModel):
+    """One delivery hour row in a bulk bid submission (1..10 price blocks)."""
+
+    delivery_hour: int
+    blocks: List[BidBlockSchema]
+
+
+class BulkBidSubmitSchema(BaseModel):
+    """Bulk submission of day-ahead bids for up to 24 delivery hours at once."""
+
+    game_id: int
+    generator_id: int
+    market_type: str = "day_ahead"
+    rows: List[BulkBidRowSchema] = Field(default_factory=list)
+    cancel_hours: List[int] = Field(default_factory=list)
+
+
 class BidInfo(BaseModel):
     """Bid representation returned by the market API."""
 
@@ -230,6 +247,15 @@ class BidInfo(BaseModel):
     accepted_quantity: float = 0.0
     status: str
     submitted_at: datetime
+
+
+class BulkBidResultSchema(BaseModel):
+    """Result of a bulk bid submission: newly saved and explicitly cancelled bids."""
+
+    saved: List[BidInfo] = Field(default_factory=list)
+    cancelled: List[BidInfo] = Field(default_factory=list)
+    saved_count: int = 0
+    cancelled_count: int = 0
 
 
 # Backwards-compatible alias

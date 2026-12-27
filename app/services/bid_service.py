@@ -3,7 +3,7 @@
 import json
 import math
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Set
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -56,6 +56,8 @@ def bid_to_info(bid: Bid) -> BidInfo:
 
 class BidService:
     """Service for handling bid submission, modification, and cancellation."""
+
+    MAX_BULK_ROWS = 24
 
     def __init__(self, db: Session):
         """Initialize with database session."""
@@ -132,6 +134,125 @@ class BidService:
         else:
             self.db.flush()
         return bid
+
+    # ------------------------------------------------------------------
+    # Bulk submit
+    # ------------------------------------------------------------------
+    def bulk_submit(
+        self,
+        player_id: int,
+        generator_id: int,
+        market_type: str,
+        rows: List[Any],
+        cancel_hours: Optional[List[int]] = None,
+        commit: bool = True,
+    ) -> Dict[str, List[Bid]]:
+        """Atomically submit bulk hourly bids and cancel explicitly listed hours.
+
+        All rows, hours, generator and game rules are validated before any
+        database mutation. Each row is saved exactly like a single bid at the
+        game's current turn (any superseded active bid becomes ``cancelled`` but
+        is not reported in ``cancelled``). Every active bid in the current-turn
+        scope matching ``cancel_hours`` is cancelled and reported in
+        ``cancelled``; hours without an active bid are ignored silently.
+        """
+        normalized_rows = self._normalize_bulk_rows(rows)
+        explicit_cancel_hours = list(cancel_hours or [])
+
+        if len(normalized_rows) > self.MAX_BULK_ROWS:
+            raise ValueError("Bulk request exceeds maximum of 24 rows")
+        if not normalized_rows and not explicit_cancel_hours:
+            raise ValueError("Bulk request must include at least one row or cancel hour")
+
+        self._validate_market_type(market_type)
+        generator = self._resolve_generator(player_id, generator_id)
+        game = self.db.query(Game).filter(Game.id == generator.game_id).first()
+        if not game:  # pragma: no cover - FK guarantees game
+            raise ValueError("Game not found")
+
+        # Explicit cancels: 1..24, duplicate values silently de-duplicated.
+        cancel_set: Set[int] = set()
+        for hour in explicit_cancel_hours:
+            if isinstance(hour, bool) or not isinstance(hour, int):
+                raise ValueError("Delivery hour must be between 1 and 24")
+            self._validate_delivery_hour(hour)
+            cancel_set.add(hour)
+
+        # Validate every row before mutating anything (all-or-nothing).
+        validated_rows: List[Dict[str, Any]] = []
+        seen_hours: Set[int] = set()
+        for raw_row in normalized_rows:
+            hour = raw_row["delivery_hour"]
+            self._validate_delivery_hour(hour)
+            if hour in seen_hours:
+                raise ValueError(f"Duplicate delivery_hour {hour} in bulk rows")
+            seen_hours.add(hour)
+            if hour in cancel_set:
+                raise ValueError(f"delivery_hour {hour} cannot be both submitted and cancelled")
+            blocks = self._normalize_blocks(raw_row["blocks"])
+            self._validate_block_count(blocks)
+            self._validate_block_values(generator, blocks)
+            validated_rows.append({"delivery_hour": hour, "blocks": blocks})
+
+        if validated_rows:
+            if game.status != "in_progress":
+                raise ValueError("Game is not in progress")
+            if generator.status != "online":
+                raise ValueError(
+                    f"Generator {generator.name} is not online (status: {generator.status})"
+                )
+
+        turn = int(game.current_turn or 0)
+        saved: List[Bid] = []
+        cancelled: List[Bid] = []
+
+        try:
+            # Explicit cancellations first, ordered by delivery hour then id.
+            for hour in sorted(cancel_set):
+                existing_bids = (
+                    self.db.query(Bid)
+                    .filter(
+                        Bid.game_id == generator.game_id,
+                        Bid.player_id == player_id,
+                        Bid.generator_id == generator_id,
+                        Bid.delivery_end == hour,
+                        Bid.market_type == market_type,
+                        Bid.status == "active",
+                        or_(Bid.turn == turn, Bid.turn.is_(None)),
+                    )
+                    .order_by(Bid.id.asc())
+                    .all()
+                )
+                for existing_bid in existing_bids:
+                    existing_bid.status = "cancelled"
+                    cancelled.append(existing_bid)
+
+            # Rows are submitted exactly like single bids, in delivery hour order.
+            for row in sorted(validated_rows, key=lambda item: item["delivery_hour"]):
+                saved.append(
+                    self.submit_bid(
+                        player_id=player_id,
+                        generator_id=generator_id,
+                        market_type=market_type,
+                        blocks=row["blocks"],
+                        delivery_hour=row["delivery_hour"],
+                        commit=False,
+                    )
+                )
+
+            if commit:
+                self.db.commit()
+                for bid in saved:
+                    self.db.refresh(bid)
+                for bid in cancelled:
+                    self.db.refresh(bid)
+            else:
+                self.db.flush()
+        except Exception:
+            self.db.rollback()
+            raise
+
+        return {"saved": saved, "cancelled": cancelled}
 
     # ------------------------------------------------------------------
     # Cancel
@@ -229,28 +350,42 @@ class BidService:
             )
         return normalized
 
-    def _validate_bid(
-        self,
-        player_id: int,
-        generator_id: int,
-        market_type: str,
-        blocks: List[Dict[str, float]],
-        delivery_hour: int,
-    ) -> Generator:
-        """Validate bid against business rules and return the owned generator."""
-        if not blocks or len(blocks) == 0:
-            raise ValueError("Bid must contain at least one price block")
-        if len(blocks) > 10:
-            raise ValueError("Bid exceeds maximum of 10 blocks per bid")
+    @staticmethod
+    def _normalize_bulk_rows(rows: Optional[List[Any]]) -> List[Dict[str, Any]]:
+        """Normalize bulk rows (schema objects or dicts) without business validation."""
+        normalized: List[Dict[str, Any]] = []
+        for row in rows or []:
+            if hasattr(row, "model_dump"):
+                row = row.model_dump()
+            if not isinstance(row, dict) or "delivery_hour" not in row or "blocks" not in row:
+                raise ValueError("Each bulk row must include delivery_hour and blocks")
+            hour = row["delivery_hour"]
+            if isinstance(hour, bool) or not isinstance(hour, int):
+                raise ValueError("Delivery hour must be between 1 and 24")
+            normalized.append({"delivery_hour": hour, "blocks": row["blocks"]})
+        return normalized
 
+    @staticmethod
+    def _validate_market_type(market_type: str) -> None:
         if market_type != "day_ahead":
             raise ValueError(
                 f"Unsupported market_type '{market_type}'; only day_ahead is supported in this MVP"
             )
 
+    @staticmethod
+    def _validate_delivery_hour(delivery_hour: int) -> None:
         if not (1 <= delivery_hour <= 24):
             raise ValueError("Delivery hour must be between 1 and 24")
 
+    @staticmethod
+    def _validate_block_count(blocks: List[Dict[str, float]]) -> None:
+        if not blocks:
+            raise ValueError("Bid must contain at least one price block")
+        if len(blocks) > 10:
+            raise ValueError("Bid exceeds maximum of 10 blocks per bid")
+
+    def _resolve_generator(self, player_id: int, generator_id: int) -> Generator:
+        """Return the player's generator, enforcing existence, ownership and game scope."""
         generator = self.db.query(Generator).filter(Generator.id == generator_id).first()
         if not generator:
             raise ValueError(f"Generator {generator_id} not found")
@@ -260,7 +395,11 @@ class BidService:
             raise ValueError("Player does not own this generator")
         if generator.game_id != player.game_id:
             raise ValueError("Generator does not belong to this game")
+        return generator
 
+    @staticmethod
+    def _validate_block_values(generator: Generator, blocks: List[Dict[str, float]]) -> None:
+        """Validate per-block quantity/price rules and total per-hour capacity."""
         total_quantity = 0.0
         previous_price = -1.0
         for i, block in enumerate(blocks):
@@ -285,4 +424,19 @@ class BidService:
                 f"Total bid quantity {total_quantity} MW exceeds generator capacity "
                 f"{generator.capacity_mw} MW"
             )
+
+    def _validate_bid(
+        self,
+        player_id: int,
+        generator_id: int,
+        market_type: str,
+        blocks: List[Dict[str, float]],
+        delivery_hour: int,
+    ) -> Generator:
+        """Validate bid against business rules and return the owned generator."""
+        self._validate_block_count(blocks)
+        self._validate_market_type(market_type)
+        self._validate_delivery_hour(delivery_hour)
+        generator = self._resolve_generator(player_id, generator_id)
+        self._validate_block_values(generator, blocks)
         return generator

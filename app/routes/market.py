@@ -11,6 +11,8 @@ from app.models import Bid, Player, User
 from app.schemas import (
     BidInfo,
     BidSubmitSchema,
+    BulkBidResultSchema,
+    BulkBidSubmitSchema,
     ClearingResultSchema,
     MarketResultsResponse,
     MeritOrderResponse,
@@ -70,6 +72,37 @@ def submit_bid(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return bid_to_info(bid)
+
+
+@router.post("/bids/bulk", response_model=BulkBidResultSchema)
+def bulk_submit_bids(
+    bulk_data: BulkBidSubmitSchema,
+    current_user: User = Depends(require_role("genco", "trader")),
+    db: Session = Depends(get_db),
+):
+    """Atomically save up to 24 hourly day-ahead bids and cancel explicitly listed hours."""
+    player = _get_player(db, current_user.id, bulk_data.game_id)
+    bid_service = BidService(db=db)
+    try:
+        result = bid_service.bulk_submit(
+            player_id=player.id,
+            generator_id=bulk_data.generator_id,
+            market_type=bulk_data.market_type,
+            rows=bulk_data.rows,
+            cancel_hours=bulk_data.cancel_hours,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    saved = sorted(result["saved"], key=lambda bid: (bid.delivery_end, bid.id))
+    cancelled = sorted(result["cancelled"], key=lambda bid: (bid.delivery_end, bid.id))
+    return BulkBidResultSchema(
+        saved=[bid_to_info(bid) for bid in saved],
+        cancelled=[bid_to_info(bid) for bid in cancelled],
+        saved_count=len(saved),
+        cancelled_count=len(cancelled),
+    )
 
 
 @router.get("/bids", response_model=List[BidInfo])

@@ -280,3 +280,120 @@ class TestBidSubmission:
         assert bid2.bid_blocks_list[0]["quantity_mw"] == 75
         old_bid = test_db.query(Bid).filter(Bid.id == bid1_id).first()
         assert old_bid.status == "cancelled"
+
+
+class TestBulkBidService:
+    """Service-level tests for BidService.bulk_submit transaction handling."""
+
+    @staticmethod
+    def _make_world(test_db: Session):
+        game = Game(
+            name="Bulk Service Game",
+            max_turns=3,
+            status="in_progress",
+            current_turn=1,
+            created_by=1,
+        )
+        test_db.add(game)
+        test_db.flush()
+
+        player = Player(
+            game_id=game.id,
+            user_id=1,
+            company_name="Bulk Co",
+            role="genco",
+            cash_balance=1000000,
+        )
+        test_db.add(player)
+        test_db.flush()
+
+        bus = Bus(game_id=game.id, name="Bus 1", zone="Zone A", voltage_kv=110)
+        test_db.add(bus)
+        test_db.flush()
+
+        generator = Generator(
+            game_id=game.id,
+            bus_id=bus.id,
+            player_id=player.id,
+            name="BulkGen",
+            gen_type="Gas",
+            capacity_mw=100,
+            marginal_cost=30,
+        )
+        test_db.add(generator)
+        test_db.commit()
+        return game, player, generator
+
+    def test_bulk_submit_commit_false_flushes_and_can_be_rolled_back(
+        self, test_db: Session, bid_service: BidService
+    ):
+        _game, player, generator = self._make_world(test_db)
+
+        result = bid_service.bulk_submit(
+            player_id=player.id,
+            generator_id=generator.id,
+            market_type="day_ahead",
+            rows=[
+                {
+                    "delivery_hour": 1,
+                    "blocks": [{"quantity_mw": 50, "price_eur_per_mwh": 30}],
+                }
+            ],
+            commit=False,
+        )
+
+        assert result["cancelled"] == []
+        assert [bid.delivery_end for bid in result["saved"]] == [1]
+        assert result["saved"][0].id is not None  # flushed, not committed
+        assert test_db.query(Bid).filter(Bid.player_id == player.id).count() == 1
+
+        test_db.rollback()
+        assert test_db.query(Bid).count() == 0
+
+    def test_bulk_submit_rolls_back_all_mutations_when_a_later_row_fails(
+        self, test_db: Session, bid_service: BidService, monkeypatch
+    ):
+        _game, player, generator = self._make_world(test_db)
+        existing = bid_service.submit_bid(
+            player_id=player.id,
+            generator_id=generator.id,
+            market_type="day_ahead",
+            blocks=[{"quantity_mw": 40, "price_eur_per_mwh": 20}],
+            delivery_hour=3,
+        )
+        existing_id = existing.id
+        original_submit = BidService.submit_bid
+
+        def flaky_submit(self, *args, **kwargs):
+            flaky_submit.calls += 1
+            if flaky_submit.calls == 2:
+                raise RuntimeError("simulated database failure")
+            return original_submit(self, *args, **kwargs)
+
+        flaky_submit.calls = 0
+        monkeypatch.setattr(BidService, "submit_bid", flaky_submit)
+
+        with pytest.raises(RuntimeError, match="simulated database failure"):
+            bid_service.bulk_submit(
+                player_id=player.id,
+                generator_id=generator.id,
+                market_type="day_ahead",
+                rows=[
+                    {
+                        "delivery_hour": 1,
+                        "blocks": [{"quantity_mw": 50, "price_eur_per_mwh": 30}],
+                    },
+                    {
+                        "delivery_hour": 2,
+                        "blocks": [{"quantity_mw": 50, "price_eur_per_mwh": 35}],
+                    },
+                ],
+                cancel_hours=[3],  # would cancel the existing bid before rows are saved
+                commit=True,
+            )
+
+        test_db.expire_all()
+        remaining = test_db.query(Bid).all()
+        # The first saved row and the explicit cancellation were both rolled back.
+        assert [bid.id for bid in remaining] == [existing_id]
+        assert remaining[0].status == "active"
