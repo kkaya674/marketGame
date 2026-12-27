@@ -1,9 +1,10 @@
-# marketGame — Frontend SPA (Türkçe, API contract v1)
+# marketGame — Frontend SPA (Türkçe / English, API contract v1)
 
 Static, build-free single-page app for the Electricity Market Simulation Game.
 No npm install, no bundler, no CDN, no external fonts or images — only vanilla
 ES modules, hand-written CSS and inline SVG. Served by FastAPI from the same
-origin as the API.
+origin as the API. Bilingual by design: **Türkçe (default)** and **English**,
+switchable instantly on the auth screen and in the app header.
 
 ## Files
 
@@ -17,8 +18,11 @@ origin as the API.
 | `static/views.js` | Pure view templates (auth, lobby, game dashboard, sections). All dynamic values pass through `esc()`. |
 | `static/charts.js` | Inline SVG charts: turn results (MCP + demand + accepted generation), price history (avg MCP per turn with min–max band), sparkline, decorative art. |
 | `static/ui.js` | Toasts (`aria-live`), accessible modal dialogs (help + confirm with focus trap), reduced-motion helper. |
-| `static/format.js` | `Intl.NumberFormat`/`Intl.DateTimeFormat` helpers (`tr-TR`), domain labels (TR), number parsing, escaping. |
+| `static/format.js` | Locale-aware `Intl.NumberFormat`/`Intl.DateTimeFormat` helpers (`tr-TR` / `en-GB`), dictionary-driven domain labels, decimal parsing (`,` and `.`), escaping. |
+| `static/i18n.js` | The single TR/EN dictionary (identical key set), language state (`localStorage` key `mg_lang`, default `tr`), `t()` interpolation, deferred messages, translation of known backend `detail` errors and event description patterns. Self-contained, no imports. |
 | `static/icons.js` | Inline SVG icon set + brand logomark/wordmark. |
+| `scripts/check-i18n.mjs` | Dependency-free check: TR/EN key parity, duplicate/empty keys, unresolved `t('key')` references, hardcoded-Turkish leak scan. |
+| `scripts/test-i18n.mjs` | Dependency-free unit checks for locale formatting, decimal parsing, backend error/event translation and deferred messages. |
 
 Hosting convention the backend implements: `GET /` → `index.html`,
 `GET /styles.css`, `GET /app.js`, `GET /static/{file}` → `frontend/static/{file}`,
@@ -42,6 +46,41 @@ the app are relative (`./static/...`).
   `DELETE /market/bids/{bid_id}`, `PATCH /market/bids/{bid_id}`, `GET /market/results?game_id=&turn=`
 - Analytics: `GET /analytics/system_stats?game_id=`, `GET /analytics/leaderboard?game_id=&sort_by=`,
   `GET /analytics/player_performance?game_id=`, `GET /analytics/price_history?game_id=&turns_back=10`
+
+## Languages (Türkçe / English)
+
+- **Selector**: `Türkçe` / `English` toggle buttons (`aria-pressed`, `role="group"`) on
+  the auth card (`#/login`, `#/register`) and in the app header on every route
+  (compact `TR` / `EN` labels in the ≤640 px header; the accessible name stays the
+  full language name).
+- **State**: default `tr` when nothing is stored; an explicit choice is persisted in
+  `localStorage` (`mg_lang`) and restored on the next visit. Switching re-renders the
+  current route instantly — no reload, session and typed form values survive — and
+  updates `<html lang>`, `document.title`, the meta description and the skip link.
+- **Copy**: every user-facing string is looked up from `static/i18n.js` via `t(key)`
+  at render time (nav, buttons, labels, placeholders, validation, empty/loading/error
+  states, toasts, confirm modals, status/role/severity/event labels, help panel, table
+  headers, chart titles/axes/legends/tooltips, aria-labels). Brand name `marketGame`,
+  generator names and user data are intentionally left as-is; units (`MW`, `MWh`,
+  `€/MWh`, `MCP`) are language-neutral. The only static copy outside the JS dictionary
+  is the bilingual `<noscript>` notice in `index.html` (JS is off there).
+- **Formatting**: `Intl` with `tr-TR` (`€1.234,56`, `%35,0`) or `en-GB`
+  (`€1,234.56`, `35.0%`); dates follow the same locale.
+- **Bid inputs**: both `,` and `.` are accepted as the decimal separator in both
+  languages and are normalized to a JSON number (serialized with `.`) before the
+  request; edit mode pre-fills using the active locale's decimal mark.
+- **Backend strings**: known `detail` errors and the stable event description patterns
+  (`Demand volatility detected: max ±X%`, `Generator NAME (TYPE) entering maintenance
+  for N turns`, `Turn N processed: …`) are translated into both languages; unknown
+  messages fall back to the raw server text. Validation and backend errors are stored
+  as deferred messages and resolved at render time, so switching language re-translates
+  visible errors too.
+- **Checks**:
+
+```bash
+node frontend/scripts/check-i18n.mjs   # key parity + references + leak scan
+node frontend/scripts/test-i18n.mjs    # formatting / translation unit checks
+```
 
 ## Behaviour notes
 
@@ -73,9 +112,12 @@ the app are relative (`./static/...`).
 
 ```bash
 node --check app.js
-for f in static/*.js; do node --check "$f"; done
+for f in static/*.js scripts/*.mjs; do node --check "$f"; done
+node scripts/check-i18n.mjs
+node scripts/test-i18n.mjs
 ```
 
-Runtime verification during development used a disposable mock of contract v1
+Runtime verification during development used disposable mocks of contract v1
 served through a local Node server plus Playwright (Chromium) flows at 1440 px and
-390 px; the mock is not part of this folder.
+390 px, in Turkish and English; the mocks and browser scripts are not part of this
+folder.

@@ -5,14 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#090c10">
-  <meta name="description" content="marketGame — elektrik gün öncesi piyasası simülasyonu. Santralinizi yönetin, saatlik teklif verin, takas sonuçlarını ve sıralamayı izleyin.">
-  <title>marketGame — Elektrik Piyasası Simülasyonu</title>
+  <!-- description, title, skip link and boot text are localized by app.js (static/i18n.js) at boot -->
+  <meta name="description" content="">
+  <title>marketGame</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='9' fill='%23f6b33d'/%3E%3Cpath d='M18.2 5.6 9.4 17.3h5.4l-1 9.1 8.8-12.1h-5.4l1-8.7Z' fill='%2317110a'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#main-content" data-action="skip-to-main">İçeriğe geç</a>
+  <a class="skip-link" href="#main-content" data-action="skip-to-main"></a>
 
   <div id="app">
     <div class="boot-splash" role="status" aria-live="polite">
@@ -21,15 +22,15 @@
         <path d="M18.2 5.6 9.4 17.3h5.4l-1 9.1 8.8-12.1h-5.4l1-8.7Z" fill="#17110a"/>
       </svg>
       <p class="boot-title">market<span>Game</span></p>
-      <p class="boot-sub">Piyasa masası hazırlanıyor…</p>
+      <p class="boot-sub"></p>
     </div>
   </div>
 
-  <div id="toast-region" class="toast-region" role="region" aria-label="Bildirimler" aria-live="polite"></div>
+  <div id="toast-region" class="toast-region" role="region" aria-live="polite"></div>
   <div id="modal-root"></div>
 
   <noscript>
-    <div class="noscript">marketGame için JavaScript gerekli. Lütfen tarayıcınızda JavaScript’i etkinleştirip sayfayı yenileyin.</div>
+    <div class="noscript">marketGame için JavaScript gerekli. Lütfen tarayıcınızda JavaScript’i etkinleştirip sayfayı yenileyin.<br>JavaScript is required for marketGame. Please enable JavaScript in your browser and reload the page.</div>
   </noscript>
 </body>
 </html>

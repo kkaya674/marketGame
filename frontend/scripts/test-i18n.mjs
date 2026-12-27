@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+/**
+ * marketGame — i18n / locale formatting unit checks (no dependencies).
+ *
+ *   node frontend/scripts/test-i18n.mjs
+ *
+ * Exercises static/i18n.js + static/format.js directly under Node:
+ *  - locale-aware number, currency, percent, date and hour formatting (tr-TR vs en-GB)
+ *  - decimal comma AND dot accepted by parseLocaleNumber in both languages
+ *  - translation of known backend `detail` errors and event description patterns (TR + EN)
+ *  - raw fallback for unknown messages / unknown keys
+ *  - deferred messages ({ key, params } / { raw }) resolving in the active language
+ */
+
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const staticDir = pathToFileURL(path.resolve(here, '..', 'static') + path.sep).href;
+const i18n = await import(`${staticDir}i18n.js`);
+const fmt = await import(`${staticDir}format.js`);
+const { setLang, t, translateError, translateEventDescription, localizeMessage, DEFAULT_LANG, getLang, DICTS } = i18n;
+
+let passed = 0;
+function eq(actual, expected, label) {
+  assert.equal(actual, expected, label);
+  passed += 1;
+}
+
+/* ---- Türkçe (default, nothing stored) -------------------------------- */
+eq(DEFAULT_LANG, 'tr', 'default language');
+eq(getLang(), 'tr', 'initial language');
+eq(fmt.formatMoney(1234567.89), '€1.234.567,89', 'TR currency');
+eq(fmt.formatNumber(1234.5, 2), '1.234,50', 'TR number');
+eq(fmt.formatPercent(35.04), '%35,0', 'TR percent');
+eq(fmt.formatPercent(-12.3), '-%12,3', 'TR negative percent');
+eq(fmt.formatPrice(52.4), '52,40 €/MWh', 'TR price');
+eq(fmt.formatDate('2026-12-15T12:00:00Z').includes('Ara'), true, 'TR month name (Ara)');
+eq(fmt.hourLabel(7), 'Saat 07', 'TR hour label');
+eq(fmt.gameStatusMeta('in_progress').label, 'Devam Ediyor', 'TR status');
+eq(fmt.roleLabel('genco'), 'Üretici', 'TR role');
+eq(fmt.genTypeLabel('gas'), 'Doğal Gaz', 'TR gen type');
+assert.deepEqual(fmt.registerRoles().map((r) => r.value), ['genco', 'retailer', 'trader', 'observer']);
+assert.deepEqual(fmt.joinRoles().map((r) => r.value), ['genco', 'retailer', 'trader', 'tso']);
+assert.deepEqual(fmt.sortOptions().map((o) => o.value), ['cash_balance', 'cumulative_profit', 'market_share']);
+passed += 3;
+
+// decimal comma and dot are both accepted in both languages; result is a JS number (serialized with ".")
+eq(fmt.parseLocaleNumber('45,5'), 45.5, 'TR comma decimal');
+eq(fmt.parseLocaleNumber('45.5'), 45.5, 'TR dot decimal');
+eq(fmt.parseLocaleNumber(' 120,75 '), 120.75, 'TR padded comma decimal');
+eq(fmt.parseLocaleNumber('1.234,5'), null, 'ambiguous mixed separators rejected');
+eq(fmt.parseLocaleNumber('abc'), null, 'non-numeric rejected');
+
+// backend `detail` translation (TR)
+eq(translateError('Username already exists'), 'Bu kullanıcı adı zaten alınmış.');
+eq(translateError('Incorrect username or password'), 'Kullanıcı adı veya şifre hatalı.');
+eq(translateError('Game is not in progress'), 'Oyun devam etmiyor.');
+eq(translateError('Total bid quantity 310.0 MW exceeds generator capacity 300.0 MW'), 'Toplam teklif miktarı 310.0 MW, santral kapasitesi 300.0 MW sınırını aşıyor.');
+eq(translateError('Block 1: Price 600.0 exceeds maximum of €500/MWh'), 'Blok 1: 600.0 fiyatı €500/MWh üst sınırını aşıyor.');
+eq(translateError('Generator Rüzgâr Santrali is not online (status: maintenance)'), 'Rüzgâr Santrali santrali çevrimiçi değil (durum: maintenance).');
+eq(translateError('Some totally unknown backend message — ğüşıöç'), 'Some totally unknown backend message — ğüşıöç');
+eq(translateError(''), '', 'empty detail');
+eq(translateError(null), '', 'null detail');
+
+// backend event description patterns (TR)
+eq(translateEventDescription('Demand volatility detected: max ±15.2%', 'demand_volatility'), 'Talep oynaklığı tespit edildi: en yüksek sapma ±%15,2');
+eq(translateEventDescription('Generator Gas CCGT (Gas) entering maintenance for 2 turns', 'maintenance'), 'Gas CCGT (Gas) santrali 2 tur boyunca bakıma giriyor');
+eq(translateEventDescription('Generator Rüzgâr Santrali (Wind) entering maintenance for 1 turns', 'maintenance'), 'Rüzgâr Santrali (Wind) santrali 1 tur boyunca bakıma giriyor');
+eq(translateEventDescription('Turn 3 processed: 24/24 hours cleared, 12345.6 MWh traded', 'turn_completed'), 'Tur 3 işlendi: 24 saatten 24 tanesi takas edildi, 12.345,6 MWh enerji işlem gördü');
+eq(translateEventDescription('Custom raw text stays', 'weather'), 'Custom raw text stays');
+eq(translateEventDescription('', 'maintenance'), '', 'empty event description');
+
+// deferred, re-translatable messages
+eq(localizeMessage({ key: 'v.bid.qtyMin' }), 'Miktar en az 1 MW olmalı.');
+eq(localizeMessage({ raw: 'Username already exists' }), 'Bu kullanıcı adı zaten alınmış.');
+eq(t('err.register.failed', { error: { raw: 'Username already exists' } }), 'Kayıt tamamlanamadı: Bu kullanıcı adı zaten alınmış.');
+eq(t('players.loadWarn', { error: 'Boom raw' }), 'Oyuncu listesi yenilenemedi: Boom raw');
+eq(t('no.such.key'), 'no.such.key', 'missing key stays visible');
+eq(t('unit.turn', {}), 'Tur {turn}', 'missing param stays visible');
+
+/* ---- English --------------------------------------------------------- */
+eq(setLang('en'), true, 'switch returns changed=true');
+eq(getLang(), 'en', 'language switched');
+eq(fmt.formatMoney(1234567.89), '€1,234,567.89', 'EN currency');
+eq(fmt.formatNumber(1234.5, 2), '1,234.50', 'EN number');
+eq(fmt.formatPercent(35.04), '35.0%', 'EN percent');
+eq(fmt.formatPrice(52.4), '52.40 €/MWh', 'EN price');
+eq(fmt.formatDate('2026-12-15T12:00:00Z').includes('Dec'), true, 'EN month name (Dec)');
+eq(fmt.hourLabel(7), 'Hour 07', 'EN hour label');
+eq(fmt.gameStatusMeta('in_progress').label, 'In Progress', 'EN status');
+eq(fmt.roleLabel('genco'), 'Generator', 'EN role');
+eq(fmt.genTypeLabel('gas'), 'Natural Gas', 'EN gen type');
+eq(fmt.eventTypeLabel('turn_completed'), 'Turn completed', 'EN event type');
+eq(fmt.eventTypeLabel('some_unknown'), 'Some unknown', 'EN unknown event type humanized');
+eq(fmt.parseLocaleNumber('45,5'), 45.5, 'EN comma decimal');
+eq(fmt.parseLocaleNumber('45.5'), 45.5, 'EN dot decimal');
+eq(translateError('Username already exists'), 'Username already exists.');
+eq(translateError('Game is not in progress'), 'The game is not in progress.');
+eq(translateError('Total bid quantity 310.0 MW exceeds generator capacity 300.0 MW'), 'Total bid quantity 310.0 MW exceeds generator capacity 300.0 MW.');
+eq(translateError('Totally unknown ğüşıöç'), 'Totally unknown ğüşıöç');
+eq(translateEventDescription('Demand volatility detected: max ±15.2%', 'demand_volatility'), 'Demand volatility detected: max ±15.2%');
+eq(translateEventDescription('Generator Gas CCGT (Gas) entering maintenance for 2 turns', 'maintenance'), 'Generator Gas CCGT (Gas) entering maintenance for 2 turns');
+eq(translateEventDescription('Turn 3 processed: 24/24 hours cleared, 12345.6 MWh traded', 'turn_completed'), 'Turn 3 processed: 24/24 hours cleared, 12,345.6 MWh traded');
+eq(localizeMessage({ key: 'v.bid.qtyMin' }), 'Quantity must be at least 1 MW.');
+eq(localizeMessage({ raw: 'Username already exists' }), 'Username already exists.');
+eq(t('err.register.failed', { error: { raw: 'Username already exists' } }), 'Registration failed: Username already exists.');
+eq(t('lobby.listSubActive', { active: 3 }), '3 games in progress right now · newest first');
+
+// switching back re-translates the very same deferred message objects
+eq(setLang('tr'), true, 'switch back returns changed=true');
+eq(localizeMessage({ raw: 'Username already exists' }), 'Bu kullanıcı adı zaten alınmış.');
+eq(t('err.register.failed', { error: { raw: 'Username already exists' } }), 'Kayıt tamamlanamadı: Bu kullanıcı adı zaten alınmış.');
+passed += 3;
+
+// dictionary shape
+assert.equal(Object.keys(DICTS.tr).length, Object.keys(DICTS.en).length);
+assert.ok(Object.keys(DICTS.tr).length > 500, 'dictionary covers the whole UI');
+console.log(`i18n/format unit checks passed: ${passed} assertions across ${Object.keys(DICTS.tr).length} keys × 2 locales`);

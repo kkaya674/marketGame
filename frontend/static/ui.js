@@ -1,10 +1,12 @@
 /**
  * marketGame — UI primitives outside the main app tree:
  * toasts (aria-live region) and accessible modal dialogs (help + confirm).
+ * All visible copy comes from the i18n dictionary.
  */
 
 import { icon } from './icons.js';
 import { esc } from './format.js';
+import { t, localizeMessage } from './i18n.js';
 
 export function prefersReducedMotion() {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -51,7 +53,7 @@ function dismissToast(id) {
 export function toast(message, tone = 'info') {
   const region = document.getElementById('toast-region');
   if (!region || !message) return null;
-  const t = TOAST_ICONS[tone] ? tone : 'info';
+  const toneKey = TOAST_ICONS[tone] ? tone : 'info';
 
   // Keep the region short: drop the oldest toast when at capacity.
   while (region.children.length >= MAX_TOASTS) {
@@ -60,13 +62,13 @@ export function toast(message, tone = 'info') {
 
   const id = ++toastSeq;
   const el = document.createElement('div');
-  el.className = `toast toast-${t}`;
+  el.className = `toast toast-${toneKey}`;
   el.setAttribute('data-toast-id', String(id));
-  el.setAttribute('role', t === 'error' ? 'alert' : 'status');
+  el.setAttribute('role', toneKey === 'error' ? 'alert' : 'status');
 
   const iconEl = document.createElement('span');
   iconEl.className = 'toast-icon';
-  iconEl.innerHTML = icon(TOAST_ICONS[t], { size: 18 });
+  iconEl.innerHTML = icon(TOAST_ICONS[toneKey], { size: 18 });
 
   const msg = document.createElement('p');
   msg.className = 'toast-message';
@@ -75,14 +77,14 @@ export function toast(message, tone = 'info') {
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'toast-close';
-  closeBtn.setAttribute('aria-label', 'Bildirimi kapat');
+  closeBtn.setAttribute('aria-label', t('toast.dismissAria'));
   closeBtn.innerHTML = icon('x', { size: 15 });
   closeBtn.addEventListener('click', () => dismissToast(id));
 
   el.append(iconEl, msg, closeBtn);
   region.appendChild(el);
 
-  const timer = setTimeout(() => dismissToast(id), TOAST_DURATIONS[t]);
+  const timer = setTimeout(() => dismissToast(id), TOAST_DURATIONS[toneKey]);
   toastTimers.set(String(id), timer);
   return id;
 }
@@ -100,7 +102,7 @@ export function isModalOpen() {
 export function openHelp() {
   modal = {
     kind: 'help',
-    title: 'Nasıl Oynanır?',
+    title: t('modal.help.title'),
     bodyHtml: helpBodyHtml(),
     tone: 'amber',
     iconName: 'help',
@@ -118,8 +120,8 @@ export function openHelp() {
 export function openConfirm({
   title,
   bodyHtml = '',
-  confirmLabel = 'Onayla',
-  cancelLabel = 'Vazgeç',
+  confirmLabel = t('common.confirm'),
+  cancelLabel = t('common.cancel'),
   tone = 'primary',
   iconName = 'info',
   onConfirm,
@@ -158,7 +160,7 @@ export function closeModal(force = false) {
   }
 }
 
-export function setModalBusy(busy, busyLabel = 'İşleniyor…') {
+export function setModalBusy(busy, busyLabel = t('common.working')) {
   if (!modal) return;
   modal.busy = !!busy;
   modal.busyLabel = busy ? busyLabel : '';
@@ -169,7 +171,7 @@ export function setModalBusy(busy, busyLabel = 'İşleniyor…') {
 export function setModalError(message) {
   if (!modal) return;
   modal.busy = false;
-  modal.error = message || 'İşlem tamamlanamadı.';
+  modal.error = message || { key: 'error.actionFailed' };
   renderModal();
 }
 
@@ -184,7 +186,7 @@ export async function runModalConfirm() {
   try {
     await handler();
   } catch (err) {
-    if (modal) setModalError(err && err.message ? err.message : 'İşlem tamamlanamadı.');
+    if (modal) setModalError(err && err.message ? err.message : t('error.actionFailed'));
   }
 }
 
@@ -203,12 +205,12 @@ function renderModal() {
     modal.tone === 'danger' ? 'btn-danger' : modal.tone === 'teal' ? 'btn-teal' : 'btn-primary';
 
   const confirmInner = modal.busy
-    ? `<span class="spinner spinner-sm" aria-hidden="true"></span><span>${esc(modal.busyLabel || 'İşleniyor…')}</span>`
-    : `<span>${esc(modal.confirmLabel || 'Onayla')}</span>`;
+    ? `<span class="spinner spinner-sm" aria-hidden="true"></span><span>${esc(modal.busyLabel || t('common.working'))}</span>`
+    : `<span>${esc(modal.confirmLabel || t('common.confirm'))}</span>`;
 
   const actions = isHelp
-    ? `<button type="button" class="btn btn-primary" data-action="modal-cancel" data-autofocus>Anladım, oyuna dön</button>`
-    : `<button type="button" class="btn btn-ghost" data-action="modal-cancel" data-autofocus ${modal.busy ? 'disabled' : ''}>${esc(modal.cancelLabel || 'Vazgeç')}</button>
+    ? `<button type="button" class="btn btn-primary" data-action="modal-cancel" data-autofocus>${esc(t('modal.okHelp'))}</button>`
+    : `<button type="button" class="btn btn-ghost" data-action="modal-cancel" data-autofocus ${modal.busy ? 'disabled' : ''}>${esc(modal.cancelLabel || t('common.cancel'))}</button>
        <button type="button" class="btn ${confirmClass}" data-action="modal-confirm" ${modal.busy ? 'disabled' : ''}>${confirmInner}</button>`;
 
   root.innerHTML = `<div class="modal-backdrop" data-action="modal-backdrop">
@@ -216,10 +218,10 @@ function renderModal() {
       <div class="modal-head">
         <span class="modal-icon tone-${toneClass}">${icon(modal.iconName || 'info', { size: 22 })}</span>
         <h2 class="modal-title" id="modal-title">${esc(modal.title)}</h2>
-        <button type="button" class="icon-btn modal-close" data-action="modal-cancel" aria-label="Pencereyi kapat" ${modal.busy ? 'disabled' : ''}>${icon('x', { size: 18 })}</button>
+        <button type="button" class="icon-btn modal-close" data-action="modal-cancel" aria-label="${esc(t('modal.closeAria'))}" ${modal.busy ? 'disabled' : ''}>${icon('x', { size: 18 })}</button>
       </div>
       <div class="modal-body" id="modal-body">${modal.bodyHtml || ''}</div>
-      ${modal.error ? `<div class="alert alert-error modal-alert" role="alert">${icon('alert', { size: 18 })}<div>${esc(modal.error)}</div></div>` : ''}
+      ${modal.error ? `<div class="alert alert-error modal-alert" role="alert">${icon('alert', { size: 18 })}<div>${esc(localizeMessage(modal.error))}</div></div>` : ''}
       <div class="modal-actions">${actions}</div>
     </div>
   </div>`;
@@ -281,32 +283,10 @@ export function handleModalKeydown(event) {
 }
 
 function helpBodyHtml() {
-  const steps = [
-    {
-      title: 'Kayıt olun',
-      text: 'Kullanıcı adı, e-posta ve rolle (üretici, perakendeci, trader ya da gözlemci) hesap açın. Giriş yaptığınızda lobiye yönlendirilirsiniz.',
-    },
-    {
-      title: 'Oyun kurun ya da katılın',
-      text: 'Lobide yeni bir oyun oluşturun (varsayılan 24 tur) ya da hazırlık aşamasındaki bir oyuna şirket adıyla katılın. Katıldığınızda size otomatik olarak başlangıç santralleri atanır.',
-    },
-    {
-      title: 'Santrallerinizi görün',
-      text: 'Her santralin kapasitesi, marjinal maliyeti, doluluk oranı ve durumu vardır. Kullanılabilir kapasite = kapasite × doluluk oranı. Çevrimdışı ya da bakımdaki santrallerden teklif veremezsiniz.',
-    },
-    {
-      title: 'Saatlik teklif verin',
-      text: 'Oyun başladığında 1–24 saatlerinin her biri için bir santral seçip miktar (MW) ve fiyat (€/MWh) blokları gönderin. Blok fiyatları artan sırada olmalı, miktar en az 1 MW, fiyat 0–500 €/MWh aralığında olmalı ve toplam miktar kapasiteyi aşmamalıdır. Aynı santral ve saat için yeni teklif öncekinin yerine geçer; aktif tekliflerinizi düzenleyebilir veya iptal edebilirsiniz.',
-    },
-    {
-      title: 'Oyun yöneticisi turu ilerletsin',
-      text: 'Oyunu kuran kişi (oyun yöneticisi) “Turu İlerlet” ile o turun takasını çalıştırır: yapay zekâ rakipler teklif verir, talep gerçekleşir, teklifler maliyet sırasına göre eşleşir (MCP), kabul edilen üretim gelir yazar ve maliyetler düşülür. İşlem geri alınamaz.',
-    },
-    {
-      title: 'Sonuçları ve sıralamayı izleyin',
-      text: 'Piyasa Sonuçları bölümünde saatlik MCP, talep ve kabul edilen üretim grafiğini, olay akışını ve son 10 turun fiyat geçmişini görün. Sıralama bölümünde nakit, kümülatif kâr ve piyasa payına göre kimin önde olduğunu karşılaştırın.',
-    },
-  ];
+  const steps = [1, 2, 3, 4, 5, 6].map((n) => ({
+    title: t(`help.step${n}.title`),
+    text: t(`help.step${n}.text`),
+  }));
 
   const stepsHtml = steps
     .map(
@@ -317,12 +297,12 @@ function helpBodyHtml() {
     )
     .join('');
 
-  return `<p class="help-lead">marketGame, elektrik gün öncesi (day-ahead) piyasasını 24 saatlik turlarla simüle eder. Santrallerinizi verimli kullanın, doğru fiyattan teklif verin ve şebekeyi dengede tutarken kârınızı büyütün.</p>
+  return `<p class="help-lead">${esc(t('help.lead'))}</p>
     <ol class="help-steps">${stepsHtml}</ol>
-    <div class="alert alert-info help-callout">${icon('ai', { size: 18 })}<div><strong>Yapay zekâ rakibi:</strong> Oyunu tek insan oyuncuyla başlatırsanız size otomatik olarak <em>AI Balanced</em> eklenir ve tüm saatler için kendisi teklif verir. İki ya da daha fazla insan oyuncu varsa ek rakip eklenmez.</div></div>
+    <div class="alert alert-info help-callout">${icon('ai', { size: 18 })}<div>${esc(t('help.callout'))}</div></div>
     <dl class="help-terms">
-      <div><dt>MCP</dt><dd>Piyasa Takas Fiyatı — talebin karşılandığı son kabul edilen teklifin fiyatı (€/MWh).</dd></div>
-      <div><dt>Gün Öncesi (Day-Ahead)</dt><dd>Bir sonraki günün 24 saati için bugünden verilen saatlik teklifler.</dd></div>
-      <div><dt>Kabul edilen üretim</dt><dd>Takasta eşleşen miktar; gelir = kabul edilen miktar × MCP.</dd></div>
+      <div><dt>${esc(t('help.term.mcp'))}</dt><dd>${esc(t('help.term.mcpDef'))}</dd></div>
+      <div><dt>${esc(t('help.term.dayAhead'))}</dt><dd>${esc(t('help.term.dayAheadDef'))}</dd></div>
+      <div><dt>${esc(t('help.term.accepted'))}</dt><dd>${esc(t('help.term.acceptedDef'))}</dd></div>
     </dl>`;
 }

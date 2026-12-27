@@ -4,7 +4,8 @@
  * All dynamic text is escaped; all coordinates are computed from numeric input.
  */
 
-import { formatNumber, formatPrice, esc, num } from './format.js';
+import { formatNumber, formatPrice, formatPercent, esc, num } from './format.js';
+import { t } from './i18n.js';
 
 function niceCeil(value) {
   const v = Number(value);
@@ -102,7 +103,7 @@ export function resultsChart(hours, opts = {}) {
     panelA += `<path d="${linePath(pricePoints)}" fill="none" stroke="#f6b33d" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>`;
   }
   for (const p of pricePoints) {
-    panelA += `<circle cx="${svgNumber(p.x)}" cy="${svgNumber(p.y)}" r="3.6" fill="#0d1319" stroke="#f6b33d" stroke-width="2.2"><title>${esc(`Saat ${p.r.hour} · MCP ${formatPrice(p.r.mcp)}`)}</title></circle>`;
+    panelA += `<circle cx="${svgNumber(p.x)}" cy="${svgNumber(p.y)}" r="3.6" fill="#0d1319" stroke="#f6b33d" stroke-width="2.2"><title>${esc(t('chart.hourMcp', { hour: p.r.hour, price: formatPrice(p.r.mcp) }))}</title></circle>`;
   }
 
   // ---- Panel B: demand + accepted generation -------------------------
@@ -127,7 +128,7 @@ export function resultsChart(hours, opts = {}) {
     const gx = x(r.hour);
     const gy = yB(Math.max(0, r.gen));
     const bh = Math.max(0, pbB - gy);
-    bars += `<rect x="${svgNumber(gx - barW / 2)}" y="${svgNumber(gy)}" width="${svgNumber(barW)}" height="${svgNumber(bh)}" rx="1.6" fill="#35d6c4" fill-opacity="0.58"><title>${esc(`Saat ${r.hour} · Kabul edilen üretim ${formatNumber(r.gen, 0)} MW`)}</title></rect>`;
+    bars += `<rect x="${svgNumber(gx - barW / 2)}" y="${svgNumber(gy)}" width="${svgNumber(barW)}" height="${svgNumber(bh)}" rx="1.6" fill="#35d6c4" fill-opacity="0.58"><title>${esc(t('chart.hourGen', { hour: r.hour, mw: formatNumber(r.gen, 0) }))}</title></rect>`;
   }
 
   const series = (key, color, dash, label, width) => {
@@ -144,39 +145,45 @@ export function resultsChart(hours, opts = {}) {
     }
     if (key === 'demand') {
       for (const p of pts) {
-        out += `<circle cx="${svgNumber(p.x)}" cy="${svgNumber(p.y)}" r="3" fill="#0d1319" stroke="${color}" stroke-width="2"><title>${esc(`Saat ${p.r.hour} · ${label} ${formatNumber(p.r[key], 0)} MW`)}</title></circle>`;
+        out += `<circle cx="${svgNumber(p.x)}" cy="${svgNumber(p.y)}" r="3" fill="#0d1319" stroke="${color}" stroke-width="2"><title>${esc(t('chart.hourSeries', { hour: p.r.hour, label, value: formatNumber(p.r[key], 0) }))}</title></circle>`;
       }
     }
     return out;
   };
 
   panelB += bars;
-  panelB += series('forecast', '#8fa2b5', '5 5', 'Talep tahmini', 1.6);
-  panelB += series('demand', '#6fb3ff', null, 'Talep (gerçekleşen)', 2.4);
+  panelB += series('forecast', '#8fa2b5', '5 5', t('chart.series.forecast'), 1.6);
+  panelB += series('demand', '#6fb3ff', null, t('chart.series.demand'), 2.4);
 
   // ---- Shared axes & chrome ------------------------------------------
   let chrome = '';
   for (let h = 1; h <= 24; h += 1) {
     chrome += `<text x="${svgNumber(x(h))}" y="${pbB + 19}" text-anchor="middle" class="ch-tick">${h}</text>`;
   }
-  chrome += `<text x="${(x0 + x1) / 2}" y="${H - 12}" text-anchor="middle" class="ch-axis-title">SAAT (1–24)</text>`;
-  chrome += `<text x="${x0}" y="${paT - 14}" class="ch-panel-title">TAKAS FİYATI (MCP) · €/MWh</text>`;
-  chrome += `<text x="${x0}" y="${pbT - 14}" class="ch-panel-title">TALEP VE KABUL EDİLEN ÜRETİM · MW</text>`;
+  chrome += `<text x="${(x0 + x1) / 2}" y="${H - 12}" text-anchor="middle" class="ch-axis-title">${esc(t('chart.results.axisX'))}</text>`;
+  chrome += `<text x="${x0}" y="${paT - 14}" class="ch-panel-title">${esc(t('chart.results.priceTitle'))}</text>`;
+  chrome += `<text x="${x0}" y="${pbT - 14}" class="ch-panel-title">${esc(t('chart.results.powerTitle'))}</text>`;
 
   // Legend (top right)
   const legendY = 20;
   let legend = '';
-  legend += `<line x1="386" y1="${legendY - 3}" x2="402" y2="${legendY - 3}" stroke="#f6b33d" stroke-width="2.6" stroke-linecap="round"/><text x="408" y="${legendY}" class="ch-legend">MCP</text>`;
-  legend += `<line x1="444" y1="${legendY - 3}" x2="460" y2="${legendY - 3}" stroke="#6fb3ff" stroke-width="2.6" stroke-linecap="round"/><text x="466" y="${legendY}" class="ch-legend">Talep</text>`;
-  legend += `<line x1="508" y1="${legendY - 3}" x2="524" y2="${legendY - 3}" stroke="#8fa2b5" stroke-width="1.8" stroke-dasharray="4 4"/><text x="530" y="${legendY}" class="ch-legend">Tahmin</text>`;
-  legend += `<rect x="584" y="${legendY - 9}" width="12" height="10" rx="2" fill="#35d6c4" fill-opacity="0.65"/><text x="602" y="${legendY}" class="ch-legend">Kabul edilen üretim</text>`;
+  legend += `<line x1="386" y1="${legendY - 3}" x2="402" y2="${legendY - 3}" stroke="#f6b33d" stroke-width="2.6" stroke-linecap="round"/><text x="408" y="${legendY}" class="ch-legend">${esc(t('chart.mcp'))}</text>`;
+  legend += `<line x1="444" y1="${legendY - 3}" x2="460" y2="${legendY - 3}" stroke="#6fb3ff" stroke-width="2.6" stroke-linecap="round"/><text x="466" y="${legendY}" class="ch-legend">${esc(t('chart.series.demandShort'))}</text>`;
+  legend += `<line x1="516" y1="${legendY - 3}" x2="532" y2="${legendY - 3}" stroke="#8fa2b5" stroke-width="1.8" stroke-dasharray="4 4"/><text x="538" y="${legendY}" class="ch-legend">${esc(t('chart.series.forecastShort'))}</text>`;
+  legend += `<rect x="596" y="${legendY - 9}" width="12" height="10" rx="2" fill="#35d6c4" fill-opacity="0.65"/><text x="614" y="${legendY}" class="ch-legend">${esc(t('chart.series.accepted'))}</text>`;
 
   const validPrices = priceVals.length ? priceVals : [0];
   const avg = validPrices.reduce((a, b) => a + b, 0) / validPrices.length;
   const maxPrice = Math.max(...validPrices);
   const minPrice = Math.min(...validPrices);
   const totalGen = rows.reduce((a, r) => a + (r.gen || 0), 0);
-  const aria = `Tur ${opts.turn ?? ''} saatlik piyasa grafiği: ortalama MCP ${formatNumber(avg, 2)} €/MWh, en düşük ${formatNumber(minPrice, 2)}, en yüksek ${formatNumber(maxPrice, 2)} €/MWh; toplam kabul edilen üretim ${formatNumber(totalGen, 0)} MWh. Ayrıntılı değerler için veri tablosunu açın.`;
+  const aria = t('chart.results.aria', {
+    turn: opts.turn ?? '',
+    avg: formatNumber(avg, 2),
+    min: formatNumber(minPrice, 2),
+    max: formatNumber(maxPrice, 2),
+    gen: formatNumber(totalGen, 0),
+  });
 
   return `<svg class="chart-svg chart-results" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}" preserveAspectRatio="xMidYMid meet">
   <defs>
@@ -233,7 +240,7 @@ export function priceHistoryChart(rows) {
   const top = 46;
   const bottom = 236;
 
-  const yMax = niceCeil(Math.max(1, ...turns.map((t) => t.max)) * 1.18) || 1;
+  const yMax = niceCeil(Math.max(1, ...turns.map((entry) => entry.max)) * 1.18) || 1;
   const y = (v) => bottom - (Math.max(0, v) / yMax) * (bottom - top);
   const single = turns.length === 1;
   const xAt = (i) => (single ? (x0 + x1) / 2 : x0 + (i * (x1 - x0)) / (turns.length - 1));
@@ -249,38 +256,38 @@ export function priceHistoryChart(rows) {
 
   // Min–max band (only meaningful with 2+ turns)
   if (!single) {
-    const topPts = turns.map((t, i) => `${svgNumber(xAt(i))},${svgNumber(y(t.max))}`);
+    const topPts = turns.map((entry, i) => `${svgNumber(xAt(i))},${svgNumber(y(entry.max))}`);
     const bottomPts = turns
-      .map((t, i) => ({ t, i }))
+      .map((entry, i) => ({ entry, i }))
       .reverse()
-      .map(({ t, i }) => `${svgNumber(xAt(i))},${svgNumber(y(t.min))}`);
+      .map(({ entry, i }) => `${svgNumber(xAt(i))},${svgNumber(y(entry.min))}`);
     out += `<polygon points="${topPts.concat(bottomPts).join(' ')}" fill="#f6b33d" fill-opacity="0.12" stroke="rgba(246,179,61,0.25)" stroke-width="1"/>`;
   }
 
-  const pts = turns.map((t, i) => ({ x: xAt(i), y: y(t.avg), t }));
+  const pts = turns.map((entry, i) => ({ x: xAt(i), y: y(entry.avg), entry }));
   if (pts.length > 1) {
     out += `<path d="${linePath(pts)}" fill="none" stroke="#f6b33d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
 
-  turns.forEach((t, i) => {
+  turns.forEach((entry, i) => {
     const px = xAt(i);
-    const py = y(t.avg);
-    out += `<circle cx="${svgNumber(px)}" cy="${svgNumber(py)}" r="4.6" fill="#0d1319" stroke="#f6b33d" stroke-width="2.4"><title>${esc(`Tur ${t.turn} · Ort. MCP ${formatPrice(t.avg)} · aralık ${formatPrice(t.min)} – ${formatPrice(t.max)}`)}</title></circle>`;
-    const label = formatNumber(t.avg, 1);
+    const py = y(entry.avg);
+    out += `<circle cx="${svgNumber(px)}" cy="${svgNumber(py)}" r="4.6" fill="#0d1319" stroke="#f6b33d" stroke-width="2.4"><title>${esc(t('chart.history.pointTitle', { turn: entry.turn, avg: formatPrice(entry.avg), min: formatPrice(entry.min), max: formatPrice(entry.max) }))}</title></circle>`;
+    const label = formatNumber(entry.avg, 1);
     const labelY = Math.max(16, py - 11);
     out += `<text x="${svgNumber(px)}" y="${svgNumber(labelY)}" text-anchor="middle" class="ch-value">${esc(label)}</text>`;
-    out += `<text x="${svgNumber(px)}" y="${bottom + 21}" text-anchor="middle" class="ch-tick">Tur ${esc(t.turn)}</text>`;
+    out += `<text x="${svgNumber(px)}" y="${bottom + 21}" text-anchor="middle" class="ch-tick">${esc(t('chart.history.turnLabel', { turn: entry.turn }))}</text>`;
   });
 
-  out += `<text x="${(x0 + x1) / 2}" y="${H - 12}" text-anchor="middle" class="ch-axis-title">TUR</text>`;
-  out += `<text x="${x0}" y="24" class="ch-panel-title">ORTALAMA MCP · €/MWh</text>`;
+  out += `<text x="${(x0 + x1) / 2}" y="${H - 12}" text-anchor="middle" class="ch-axis-title">${esc(t('chart.history.axisX'))}</text>`;
+  out += `<text x="${x0}" y="24" class="ch-panel-title">${esc(t('chart.history.panelTitle'))}</text>`;
   if (!single) {
-    out += `<rect x="556" y="12" width="14" height="10" rx="2" fill="#f6b33d" fill-opacity="0.2" stroke="rgba(246,179,61,0.4)"/><text x="575" y="21" class="ch-legend">Min–maks</text>`;
-    out += `<line x1="636" y1="17" x2="650" y2="17" stroke="#f6b33d" stroke-width="2.6" stroke-linecap="round"/><text x="656" y="21" class="ch-legend">Ort. MCP</text>`;
+    out += `<rect x="556" y="12" width="14" height="10" rx="2" fill="#f6b33d" fill-opacity="0.2" stroke="rgba(246,179,61,0.4)"/><text x="575" y="21" class="ch-legend">${esc(t('chart.history.minMax'))}</text>`;
+    out += `<line x1="636" y1="17" x2="650" y2="17" stroke="#f6b33d" stroke-width="2.6" stroke-linecap="round"/><text x="656" y="21" class="ch-legend">${esc(t('chart.history.avg'))}</text>`;
   }
 
-  const avgAll = turns.reduce((a, t) => a + t.avg, 0) / turns.length;
-  const aria = `Fiyat geçmişi grafiği: ${turns.length} tur için ortalama MCP ${formatNumber(avgAll, 2)} €/MWh; tur bazında ortalama, en düşük ve en yüksek değerler veri tablosunda.`;
+  const avgAll = turns.reduce((a, x) => a + x.avg, 0) / turns.length;
+  const aria = t('chart.history.aria', { count: turns.length, avg: formatNumber(avgAll, 2) });
 
   return `<svg class="chart-svg chart-history" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}" preserveAspectRatio="xMidYMid meet">${out}</svg>`;
 }
@@ -381,13 +388,13 @@ export function heroArt() {
     <circle cx="${svgNumber(peak.x)}" cy="${svgNumber(peak.y)}" r="5.2" fill="#f6b33d" stroke="#0c1117" stroke-width="2.4"/>
     <g>
       <rect x="336" y="54" width="196" height="64" rx="12" fill="#0d131a" stroke="rgba(246,179,61,0.42)" stroke-width="1"/>
-      <text x="352" y="80" fill="#ffd68a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700">MCP 80,00 €/MWh</text>
-      <text x="352" y="101" fill="#9fb0bf" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">Saat 19 · Talep zirvesi</text>
+      <text x="352" y="80" fill="#ffd68a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700">${esc(t('hero.mcp', { price: formatPrice(80) }))}</text>
+      <text x="352" y="101" fill="#9fb0bf" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">${esc(t('hero.peak'))}</text>
     </g>
     <g>
       <rect x="30" y="28" width="178" height="30" rx="9" fill="rgba(12,17,23,0.82)" stroke="rgba(255,255,255,0.09)" stroke-width="1"/>
       <circle cx="46" cy="43" r="3.4" fill="#35d6c4"/>
-      <text x="57" y="47" fill="#c6d2dc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5">Talep karşılama %98,2</text>
+      <text x="57" y="47" fill="#c6d2dc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5">${esc(t('hero.demandMet', { value: formatPercent(98.2) }))}</text>
     </g>`;
 
   return `<svg class="hero-art-svg" viewBox="0 0 ${W} ${H}" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMid meet">

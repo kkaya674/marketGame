@@ -1,27 +1,31 @@
 /**
- * marketGame — Turkish (tr-TR) formatting & label helpers.
- * Pure functions only; no DOM access, no network.
+ * marketGame — locale-aware formatting & label helpers.
+ * Locale: tr-TR for Türkçe, en-GB for English (see i18n.js).
+ * Pure functions only; no DOM access, no network. Labels come from the dictionary.
  */
 
-const LOCALE = 'tr-TR';
+import { getLocale, t, hasKey } from './i18n.js';
+
 const numberFormatCache = new Map();
 const dateFormatCache = new Map();
 
 function nf(options) {
-  const key = JSON.stringify(options);
+  const locale = getLocale();
+  const key = `${locale}|${JSON.stringify(options)}`;
   let f = numberFormatCache.get(key);
   if (!f) {
-    f = new Intl.NumberFormat(LOCALE, options);
+    f = new Intl.NumberFormat(locale, options);
     numberFormatCache.set(key, f);
   }
   return f;
 }
 
 function df(options) {
-  const key = JSON.stringify(options);
+  const locale = getLocale();
+  const key = `${locale}|${JSON.stringify(options)}`;
   let f = dateFormatCache.get(key);
   if (!f) {
-    f = new Intl.DateTimeFormat(LOCALE, options);
+    f = new Intl.DateTimeFormat(locale, options);
     dateFormatCache.set(key, f);
   }
   return f;
@@ -45,7 +49,11 @@ export function num(value) {
   return null;
 }
 
-/** Parse a decimal typed by a Turkish user ("45,5" or "45.5"). Returns null when invalid. */
+/**
+ * Parse a decimal typed by the user. Both "," and "." are accepted as the
+ * decimal separator in BOTH languages ("45,5" and "45.5" → 45.5); the parsed
+ * number is serialized with "." when sent to the API. Returns null when invalid.
+ */
 export function parseLocaleNumber(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   let s = String(value ?? '').trim();
@@ -62,7 +70,7 @@ export function formatNumber(value, digits = 0) {
   return nf({ minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n);
 }
 
-/** "€1.234.567,89" (tr-TR). */
+/** "€1.234.567,89" (tr-TR) / "€1,234,567.89" (en-GB). */
 export function formatMoney(value, digits = 2) {
   const n = num(value);
   if (n === null) return '—';
@@ -74,7 +82,7 @@ export function formatMoney(value, digits = 2) {
   }).format(n);
 }
 
-/** Compact EUR for tight KPI tiles: "€1,25 Mn"; exact below one million ("€929.599,00"). */
+/** Compact EUR for tight KPI tiles: "€1,25 Mn" / "€1.25m"; exact below one million. */
 export function formatMoneyCompact(value) {
   const n = num(value);
   if (n === null) return '—';
@@ -96,7 +104,7 @@ export function formatSignedMoney(value, digits = 2) {
   return base;
 }
 
-/** "52,40 €/MWh" */
+/** "52,40 €/MWh" (tr) / "52.40 €/MWh" (en) — unit is language-neutral. */
 export function formatPrice(value, digits = 2) {
   const n = num(value);
   if (n === null) return '—';
@@ -119,19 +127,19 @@ export function formatMw(value, digits = 0) {
 export function formatPercent(value, digits = 1) {
   const n = num(value);
   if (n === null) return '—';
-  // Turkish convention puts the percent sign before the number: "%35,0".
-  const abs = formatNumber(Math.abs(n), digits);
-  return n < 0 ? `-%${abs}` : `%${abs}`;
+  // Intl handles placement per locale: "%35,0" (tr-TR) vs "35.0%" (en-GB).
+  return nf({ style: 'percent', minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n / 100);
 }
 
 export function pad2(value) {
   return String(value).padStart(2, '0');
 }
 
+/** "Saat 07" / "Hour 07". */
 export function hourLabel(hour) {
   const n = num(hour);
-  if (n === null) return 'Saat —';
-  return `Saat ${pad2(n)}`;
+  if (n === null) return '—';
+  return t('unit.hour', { hour: pad2(n) });
 }
 
 export function parseDate(value) {
@@ -158,78 +166,74 @@ export function formatClock(value) {
   return df({ hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(d);
 }
 
-/** Uppercase initials for avatars: "Anadolu Enerji" → "AE". */
+/** Uppercase initials for avatars: "Anadolu Enerji" → "AE" (locale-aware casing). */
 export function initials(name) {
   const clean = String(name ?? '').trim();
   if (!clean) return '?';
   const words = clean.split(/[\s._-]+/).filter(Boolean);
   const letters = words.slice(0, 2).map((w) => Array.from(w)[0] || '');
-  return (letters.join('') || Array.from(clean)[0] || '?').toLocaleUpperCase(LOCALE);
+  return (letters.join('') || Array.from(clean)[0] || '?').toLocaleUpperCase(getLocale());
+}
+
+function capitalize(value) {
+  const s = String(value ?? '');
+  if (!s) return '';
+  return s.charAt(0).toLocaleUpperCase(getLocale()) + s.slice(1);
 }
 
 /* ------------------------------------------------------------------ */
-/* Domain labels                                                       */
+/* Domain labels (all resolved through the active dictionary)          */
 /* ------------------------------------------------------------------ */
 
-export const REGISTER_ROLES = [
-  { value: 'genco', label: 'Üretici (genco)', hint: 'Santral sahibi; teklif verir.' },
-  { value: 'retailer', label: 'Perakendeci (retailer)', hint: 'Talebi temsil eder.' },
-  { value: 'trader', label: 'Trader (trader)', hint: 'Piyasada alım-satım yapar.' },
-  { value: 'observer', label: 'Gözlemci (observer)', hint: 'Oyunları ve sonuçları izler.' },
-];
+/** Self-registration roles offered on the register form (exactly the 4 brief roles). */
+export const REGISTER_ROLE_VALUES = ['genco', 'retailer', 'trader', 'observer'];
+/** Roles allowed when joining a game (contract: genco | retailer | trader | tso). */
+export const JOIN_ROLE_VALUES = ['genco', 'retailer', 'trader', 'tso'];
 
-export const JOIN_ROLES = [
-  { value: 'genco', label: 'Üretici (genco)' },
-  { value: 'retailer', label: 'Perakendeci (retailer)' },
-  { value: 'trader', label: 'Trader (trader)' },
-  { value: 'tso', label: 'Sistem İşletmecisi (tso)' },
-];
+export function registerRoles() {
+  return REGISTER_ROLE_VALUES.map((value) => ({
+    value,
+    label: t(`registerRole.${value}.label`),
+    hint: t(`registerRole.${value}.hint`),
+  }));
+}
 
-const ROLE_LABELS = {
-  genco: 'Üretici',
-  retailer: 'Perakendeci',
-  trader: 'Trader',
-  tso: 'TSO',
-  observer: 'Gözlemci',
-  admin: 'Yönetici',
-  gm: 'Oyun Yöneticisi',
-};
+export function joinRoles() {
+  return JOIN_ROLE_VALUES.map((value) => ({ value, label: t(`joinRole.${value}`) }));
+}
+
+export const SORT_VALUES = ['cash_balance', 'cumulative_profit', 'market_share'];
+
+export function sortOptions() {
+  return SORT_VALUES.map((value) => ({ value, label: t(`sort.${value}`) }));
+}
 
 export function roleLabel(role) {
   const key = String(role ?? '').toLowerCase();
-  if (ROLE_LABELS[key]) return ROLE_LABELS[key];
+  const dictKey = `role.${key}`;
+  if (key && hasKey(dictKey)) return t(dictKey);
   if (!key) return '—';
-  return key.charAt(0).toLocaleUpperCase(LOCALE) + key.slice(1);
+  return capitalize(key);
 }
 
 export function gameStatusMeta(status) {
   switch (status) {
     case 'setup':
-      return { label: 'Hazırlık', tone: 'setup' };
+      return { label: t('status.setup'), tone: 'setup' };
     case 'in_progress':
-      return { label: 'Devam Ediyor', tone: 'progress' };
+      return { label: t('status.in_progress'), tone: 'progress' };
     case 'completed':
-      return { label: 'Tamamlandı', tone: 'done' };
+      return { label: t('status.completed'), tone: 'done' };
     default:
-      return { label: status ? String(status) : 'Bilinmiyor', tone: 'done' };
+      return { label: status ? String(status) : t('status.unknown'), tone: 'done' };
   }
 }
 
-const GEN_TYPE_LABELS = {
-  gas: 'Doğal Gaz',
-  coal: 'Kömür',
-  wind: 'Rüzgâr',
-  solar: 'Güneş',
-  hydro: 'Hidro',
-  nuclear: 'Nükleer',
-  biomass: 'Biyokütle',
-  oil: 'Petrol',
-};
-
 export function genTypeLabel(type) {
   const key = String(type ?? '').toLowerCase();
-  if (GEN_TYPE_LABELS[key]) return GEN_TYPE_LABELS[key];
-  return type ? String(type) : 'Santral';
+  const dictKey = `gentype.${key}`;
+  if (key && hasKey(dictKey)) return t(dictKey);
+  return type ? String(type) : t('gentype.fallback');
 }
 
 export function genIconName(type) {
@@ -253,58 +257,39 @@ export function genIconName(type) {
 export function genStatusTone(status) {
   const s = String(status ?? '').toLowerCase();
   if (s === 'online') return 'online';
-  if (s === 'maintenance' || s === 'in_maintenance' || s === 'bakim' || s === 'bakım') return 'maintenance';
+  // Accept a few status aliases seen from older data (\u0131 = Turkish dotless i in "bakım").
+  if (s === 'maintenance' || s === 'in_maintenance' || s === 'bakim' || s === 'bak\u0131m') return 'maintenance';
   return 'offline';
 }
 
 export function genStatusLabel(status) {
   const tone = genStatusTone(status);
-  if (tone === 'online') return 'Çevrimiçi';
-  if (tone === 'maintenance') return 'Bakımda';
-  return 'Çevrimdışı';
+  if (tone === 'online') return t('genstatus.online');
+  if (tone === 'maintenance') return t('genstatus.maintenance');
+  return t('genstatus.offline');
 }
 
 export function bidStatusMeta(status) {
-  switch (status) {
-    case 'active':
-      return { label: 'Aktif', tone: 'amber' };
-    case 'accepted':
-      return { label: 'Kabul edildi', tone: 'teal' };
-    case 'partially_filled':
-      return { label: 'Kısmen kabul', tone: 'blue' };
-    case 'rejected':
-      return { label: 'Reddedildi', tone: 'red' };
-    case 'cancelled':
-      return { label: 'İptal edildi', tone: 'muted' };
-    default:
-      return { label: status ? String(status) : '—', tone: 'muted' };
-  }
+  const tones = { active: 'amber', accepted: 'teal', partially_filled: 'blue', rejected: 'red', cancelled: 'muted' };
+  const key = String(status ?? '');
+  if (tones[key]) return { label: t(`bidstatus.${key}`), tone: tones[key] };
+  return { label: status ? String(status) : '—', tone: 'muted' };
 }
 
 export function severityMeta(severity) {
   const key = String(severity ?? '').toLowerCase();
-  if (key === 'low' || key === 'info') return { label: 'Düşük', tone: 'teal' };
-  if (key === 'medium' || key === 'warning' || key === 'warn' || key === 'moderate') return { label: 'Orta', tone: 'amber' };
-  if (key === 'high' || key === 'critical' || key === 'error' || key === 'severe') return { label: 'Yüksek', tone: 'red' };
-  return { label: severity ? String(severity) : 'Bilgi', tone: 'muted' };
+  if (key === 'low' || key === 'info') return { label: t('severity.low'), tone: 'teal' };
+  if (key === 'medium' || key === 'warning' || key === 'warn' || key === 'moderate') return { label: t('severity.medium'), tone: 'amber' };
+  if (key === 'high' || key === 'critical' || key === 'error' || key === 'severe') return { label: t('severity.high'), tone: 'red' };
+  return { label: severity ? String(severity) : t('severity.unknown'), tone: 'muted' };
 }
-
-const EVENT_TYPE_LABELS = {
-  demand_volatility: 'Talep oynaklığı',
-  demand_spike: 'Talep artışı',
-  demand_drop: 'Talep düşüşü',
-  maintenance: 'Bakım',
-  fuel_price: 'Yakıt fiyatı',
-  weather: 'Hava koşulu',
-  outage: 'Arıza',
-  random: 'Rastgele olay',
-};
 
 export function eventTypeLabel(type) {
   const key = String(type ?? '').toLowerCase();
-  if (EVENT_TYPE_LABELS[key]) return EVENT_TYPE_LABELS[key];
-  if (!key) return 'Olay';
-  return key.replace(/_/g, ' ').replace(/^\w/, (c) => c.toLocaleUpperCase(LOCALE));
+  const dictKey = `eventtype.${key}`;
+  if (key && hasKey(dictKey)) return t(dictKey);
+  if (!key) return t('eventtype.fallback');
+  return capitalize(key.replace(/_/g, ' '));
 }
 
 /** Consistent tone class for an avatar based on a numeric id. */
