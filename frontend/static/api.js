@@ -1,16 +1,33 @@
 /**
  * marketGame — typed-by-contract API client for the frozen v1 contract.
  * Same-origin relative URLs under /api/v1. See API_CONTRACT.md.
+ *
+ * Error handling: a server `detail` is kept verbatim in `err.rawDetail` so the
+ * UI can translate it at render time (and re-translate on language switch).
+ * Synthetic errors (network, missing detail, bad payload) carry an i18n `key`.
  */
+
+import { t, translateError } from './i18n.js';
 
 const API_BASE = '/api/v1';
 
 export class ApiError extends Error {
-  constructor(message, status = 0, detail = null) {
+  /**
+   * @param {string} message localized message for logs / ad-hoc display
+   * @param {number} status HTTP status (0 = network)
+   * @param {*} [detail] raw `detail` payload from the response
+   * @param {string|null} [rawDetail] raw server detail string (translated at render)
+   * @param {string|null} [key] i18n key for synthetic errors
+   * @param {object|null} [params] interpolation params for the i18n key
+   */
+  constructor(message, status = 0, detail = null, rawDetail = null, key = null, params = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.detail = detail;
+    this.rawDetail = rawDetail;
+    this.key = key;
+    this.params = params;
   }
 }
 
@@ -41,9 +58,29 @@ function buildQuery(query) {
   return qs ? `?${qs}` : '';
 }
 
+/** i18n key for a status-only fallback when the server returned no usable `detail`. */
+function statusFallbackKey(status) {
+  if (status === 400) return 'error.http.400';
+  if (status === 401) return 'error.http.401';
+  if (status === 403) return 'error.http.403';
+  if (status === 404) return 'error.http.404';
+  if (status === 409) return 'error.http.409';
+  if (status === 422) return 'error.http.422';
+  if (status >= 500) return 'error.http.500';
+  return 'error.http.generic';
+}
+
+/**
+ * Extract a readable error from an error response.
+ * Server `detail` strings are kept raw (translated at render time so language
+ * switching re-translates them); missing/garbled details become a key.
+ * @returns {{ raw: string|null, key: string|null, params: object|null }}
+ */
 function extractDetail(data, status) {
   const detail = data && typeof data === 'object' ? data.detail : null;
-  if (typeof detail === 'string' && detail.trim()) return detail.trim();
+  if (typeof detail === 'string' && detail.trim()) {
+    return { raw: detail.trim(), key: null, params: null };
+  }
   if (Array.isArray(detail) && detail.length) {
     const parts = detail
       .map((item) => {
@@ -56,16 +93,10 @@ function extractDetail(data, status) {
         return '';
       })
       .filter(Boolean);
-    if (parts.length) return parts.join(' · ');
+    if (parts.length) return { raw: parts.join(' · '), key: null, params: null };
   }
-  if (status === 400) return 'İstek geçersiz. Lütfen bilgileri kontrol edin.';
-  if (status === 401) return 'Oturum doğrulanamadı. Lütfen tekrar giriş yapın.';
-  if (status === 403) return 'Bu işlem için yetkiniz yok.';
-  if (status === 404) return 'İstenen kayıt bulunamadı.';
-  if (status === 409) return 'İşlem mevcut durumla çakışıyor.';
-  if (status === 422) return 'Girilen bilgiler geçersiz.';
-  if (status >= 500) return 'Sunucuda beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.';
-  return `İstek başarısız oldu (HTTP ${status}).`;
+  const key = statusFallbackKey(status);
+  return { raw: null, key, params: key === 'error.http.generic' ? { status } : null };
 }
 
 async function request(path, options = {}) {
@@ -102,7 +133,7 @@ async function request(path, options = {}) {
       cache: 'no-store',
     });
   } catch (_networkError) {
-    throw new ApiError('Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.', 0);
+    throw new ApiError(t('error.network'), 0, null, null, 'error.network', null);
   }
 
   let data = null;
@@ -119,10 +150,12 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
-    throw new ApiError(extractDetail(data, response.status), response.status, data ? data.detail : null);
+    const ex = extractDetail(data, response.status);
+    const message = ex.raw ? translateError(ex.raw) : t(ex.key, ex.params || undefined);
+    throw new ApiError(message, response.status, data ? data.detail : null, ex.raw, ex.key, ex.params);
   }
   if (parseFailed) {
-    throw new ApiError('Sunucudan beklenmeyen bir yanıt alındı.', response.status);
+    throw new ApiError(t('error.badResponse'), response.status, null, null, 'error.badResponse', null);
   }
   return data;
 }

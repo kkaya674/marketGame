@@ -1283,6 +1283,75 @@ main:focus-visible,
   padding: 0 10px;
 }
 
+/* --------------------------------------------------------------------------
+   Language switch (Türkçe / English) — auth card + in-app header
+   -------------------------------------------------------------------------- */
+
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(6, 9, 13, 0.6);
+}
+
+.lang-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.16s var(--ease), color 0.16s var(--ease);
+}
+
+.lang-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.lang-btn.is-active {
+  background: var(--amber-soft);
+  color: var(--amber-2);
+  box-shadow: inset 0 0 0 1px var(--amber-line);
+}
+
+.lang-btn:focus-visible {
+  outline: 2px solid var(--amber-2);
+  outline-offset: 2px;
+}
+
+.lang-short { display: none; }
+
+.auth-lang-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.auth-lang-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 .ticker {
   border-bottom: 1px solid var(--line);
   background: rgba(8, 11, 15, 0.82);
@@ -4237,6 +4306,11 @@ main:focus-visible,
 
 @media (max-width: 640px) {
   .btn-label-md { display: none; }
+  /* Compact language toggle in the header: visible "TR"/"EN", accessible name = full language name. */
+  .topbar .lang-full { display: none; }
+  .topbar .lang-short { display: inline; }
+  .topbar .lang-btn { min-height: 30px; padding: 0 8px; }
+  .topbar .lang-switch { padding: 2px; }
   /* Keep the username/role available to assistive tech while hiding it visually. */
   .user-chip { position: relative; padding: 0; border: 0; background: transparent; }
   .user-chip-text {

@@ -5,12 +5,8 @@
 
 export const SESSION_KEY = 'marketgame.session.v1';
 
-export const SORT_OPTIONS = [
-  { value: 'cash_balance', label: 'Nakit bakiyesi' },
-  { value: 'cumulative_profit', label: 'Kümülatif kâr' },
-  { value: 'market_share', label: 'Piyasa payı' },
-];
-export const SORT_VALUES = SORT_OPTIONS.map((o) => o.value);
+/** Leaderboard sort keys accepted by the API (labels live in the i18n dictionary). */
+export const SORT_VALUES = ['cash_balance', 'cumulative_profit', 'market_share'];
 
 export const MAX_BID_BLOCKS = 10;
 

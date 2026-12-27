@@ -37,11 +37,20 @@ import {
   num,
   hourLabel,
   formatNumber,
-  REGISTER_ROLES,
-  JOIN_ROLES,
+  REGISTER_ROLE_VALUES,
+  JOIN_ROLE_VALUES,
   genStatusTone,
   genStatusLabel,
+  eventTypeLabel,
 } from './static/format.js';
+import {
+  t,
+  getLang,
+  getLocale,
+  setLang,
+  initLang,
+  translateEventDescription,
+} from './static/i18n.js';
 import { icon } from './static/icons.js';
 
 const POLL_INTERVAL_MS = 15000;
@@ -110,9 +119,20 @@ function isAuthError(err) {
   return err instanceof ApiError && err.status === 401;
 }
 
-function friendlyError(err, fallback) {
-  if (err && typeof err.message === 'string' && err.message.trim()) return err.message;
-  return fallback || 'Beklenmeyen bir hata oluştu.';
+/**
+ * Convert a thrown error into a deferred, re-translatable message for state:
+ *  - `{ raw }` — a raw server `detail` (translated at render when known, else verbatim)
+ *  - `{ key, params }` — a dictionary reference (client-side / synthetic errors)
+ * Views resolve these with localizeMessage() (and t() resolves them inside
+ * params), so switching language re-translates validation and known backend
+ * errors instantly — including nested ones like "Registration failed: …".
+ */
+function errorMessage(err, fallbackKey) {
+  if (err instanceof ApiError) {
+    if (err.rawDetail) return { raw: err.rawDetail };
+    if (err.key) return err.params ? { key: err.key, params: err.params } : { key: err.key };
+  }
+  return { key: fallbackKey || 'error.unexpected' };
 }
 
 function handleUnauthorized(tokenUsed) {
@@ -134,7 +154,7 @@ function expireSession() {
   invalidateInFlight();
   currentRouteKey = '';
   state.redirectAfterAuth = returnHash;
-  toast('Oturumunuz sona erdi. Lütfen tekrar giriş yapın.', 'error');
+  toast(t('toast.sessionExpired'), 'error');
   navigate('/login', { replace: true });
 }
 
@@ -147,7 +167,7 @@ function doLogout() {
   clearSessionState();
   state.redirectAfterAuth = null;
   currentRouteKey = '';
-  toast('Çıkış yapıldı. Görüşmek üzere.', 'info');
+  toast(t('toast.loggedOut'), 'info');
   navigate('/login', { replace: true });
 }
 
@@ -401,16 +421,57 @@ function pageTitle() {
   const r = state.route;
   if (r.name === 'game' && state.game.data) {
     const d = state.game.data;
-    return `${d.name || 'Oyun'} · Tur ${d.current_turn}/${d.max_turns} · marketGame`;
+    return t('meta.title.game', {
+      name: d.name || t('lobby.untitled'),
+      turn: d.current_turn,
+      max: d.max_turns,
+    });
   }
-  if (r.name === 'lobby' && state.session) return 'Oyun Lobisi · marketGame';
-  if (r.name === 'register') return 'Kayıt Ol · marketGame';
-  return 'Giriş Yap · marketGame';
+  if (r.name === 'game') return t('meta.title.gameLoading');
+  if (r.name === 'lobby' && state.session) return t('meta.title.lobby');
+  if (r.name === 'register') return t('meta.title.register');
+  return t('meta.title.login');
+}
+
+/**
+ * Localize the static shell that lives outside #app in index.html:
+ * <html lang>, <meta name="description">, skip link, boot splash text and the
+ * toast region's accessible name. Called at boot, on every render and on
+ * language switch.
+ */
+function applyChrome() {
+  try {
+    if (document.documentElement) document.documentElement.setAttribute('lang', getLang());
+    const meta = document.querySelector('meta[name="description"]');
+    if (meta) meta.setAttribute('content', t('meta.description'));
+    const skip = document.querySelector('[data-action="skip-to-main"]');
+    if (skip) skip.textContent = t('a11y.skipToMain');
+    const bootSub = document.querySelector('.boot-sub');
+    if (bootSub) bootSub.textContent = t('boot.loading');
+    const toastRegion = document.getElementById('toast-region');
+    if (toastRegion) toastRegion.setAttribute('aria-label', t('a11y.toasts'));
+  } catch (_err) {
+    /* purely cosmetic — never block rendering */
+  }
+}
+
+/**
+ * Switch the UI language instantly: persist to localStorage, update <html lang>
+ * and document.title, then re-render the whole tree from state (no reload, no
+ * lost form values). Focus returns to the pressed language button by id.
+ */
+function switchLanguage(lang) {
+  if (!['tr', 'en'].includes(lang)) return;
+  if (getLang() === lang) return;
+  setLang(lang);
+  applyChrome();
+  renderApp();
 }
 
 function renderApp() {
   const app = document.getElementById('app');
   if (!app) return;
+  applyChrome();
   const focusInfo = captureFocus(app);
   let html = '';
   const r = state.route;
@@ -443,26 +504,29 @@ function renderApp() {
 /* Auth actions                                                        */
 /* ------------------------------------------------------------------ */
 
+/* Validation errors are stored as deferred dictionary references `{ key }` so they
+   re-translate instantly when the language is switched. */
+
 function validateLoginForm(f) {
   const errors = {};
-  if (!f.username.trim()) errors.username = 'Kullanıcı adınızı girin.';
-  if (!f.password) errors.password = 'Şifrenizi girin.';
+  if (!f.username.trim()) errors.username = { key: 'v.login.usernameRequired' };
+  if (!f.password) errors.password = { key: 'v.login.passwordRequired' };
   return errors;
 }
 
 function validateRegisterForm(f) {
   const errors = {};
   const username = f.username.trim();
-  if (!username) errors.username = 'Kullanıcı adı gerekli.';
-  else if (username.length < 3 || username.length > 32) errors.username = 'Kullanıcı adı 3–32 karakter olmalı.';
-  else if (/\s/.test(username)) errors.username = 'Kullanıcı adı boşluk içeremez.';
+  if (!username) errors.username = { key: 'v.register.usernameRequired' };
+  else if (username.length < 3 || username.length > 32) errors.username = { key: 'v.register.usernameLength' };
+  else if (/\s/.test(username)) errors.username = { key: 'v.register.usernameSpaces' };
   const email = f.email.trim();
-  if (!email) errors.email = 'E-posta adresi gerekli.';
-  else if (email.length > 120 || !EMAIL_RE.test(email)) errors.email = 'Geçerli bir e-posta adresi girin.';
-  if (!f.password) errors.password = 'Şifre gerekli.';
-  else if (f.password.length < 6) errors.password = 'Şifre en az 6 karakter olmalı.';
-  else if (f.password.length > 128) errors.password = 'Şifre en fazla 128 karakter olabilir.';
-  if (!REGISTER_ROLES.some((r) => r.value === f.role)) errors.role = 'Geçerli bir rol seçin.';
+  if (!email) errors.email = { key: 'v.register.emailRequired' };
+  else if (email.length > 120 || !EMAIL_RE.test(email)) errors.email = { key: 'v.register.emailInvalid' };
+  if (!f.password) errors.password = { key: 'v.register.passwordRequired' };
+  else if (f.password.length < 6) errors.password = { key: 'v.register.passwordMin' };
+  else if (f.password.length > 128) errors.password = { key: 'v.register.passwordMax' };
+  if (!REGISTER_ROLE_VALUES.includes(f.role)) errors.role = { key: 'v.roleInvalid' };
   return errors;
 }
 
@@ -481,10 +545,10 @@ function focusFirst(ids) {
   }
 }
 
-function finishAuth(res, message) {
+function finishAuth(res, toastKey) {
   const user = res && res.user && typeof res.user === 'object' ? res.user : null;
   if (!res || !res.access_token || !user) {
-    throw new ApiError('Sunucu beklenmeyen bir yanıt döndürdü. Lütfen tekrar deneyin.', 0);
+    throw new ApiError(t('err.auth.badResponse'), 0, null, null, 'err.auth.badResponse');
   }
   invalidateInFlight();
   state.session = { access_token: res.access_token, token_type: res.token_type || 'bearer', user };
@@ -499,7 +563,7 @@ function finishAuth(res, message) {
   let target = state.redirectAfterAuth || '#/lobby';
   if (!/^#\/(lobby|game\/\d+)$/.test(target)) target = '#/lobby';
   state.redirectAfterAuth = null;
-  toast(`${message}: ${user.username || 'oyuncu'}`, 'success');
+  toast(t(toastKey, { username: user.username || t('nav.userDefault') }), 'success');
   currentRouteKey = '';
   navigateHash(target, { replace: true });
 }
@@ -518,11 +582,11 @@ async function submitLogin() {
   renderApp();
   try {
     const res = await api.login(f.username.trim(), f.password);
-    finishAuth(res, 'Giriş yapıldı');
+    finishAuth(res, 'toast.loginSuccess');
   } catch (err) {
     f.pending = false;
-    if (err instanceof ApiError && err.status === 401) f.serverError = 'Kullanıcı adı veya şifre hatalı.';
-    else f.serverError = friendlyError(err, 'Giriş yapılamadı. Lütfen tekrar deneyin.');
+    if (err instanceof ApiError && err.status === 401) f.serverError = { key: 'err.login.badCreds' };
+    else f.serverError = errorMessage(err, 'err.login.failed');
     renderApp();
     focusFirst(['login-password']);
   }
@@ -549,14 +613,17 @@ async function submitRegister() {
       password: f.password,
       role: f.role,
     });
-    finishAuth(res, 'Hesap oluşturuldu, hoş geldiniz');
+    finishAuth(res, 'toast.registerSuccess');
   } catch (err) {
     f.pending = false;
     if (isAuthError(err)) {
       // Defensive: register shouldn't return 401, treat as server error instead of expiring.
-      f.serverError = friendlyError(err, 'Kayıt tamamlanamadı.');
+      f.serverError = errorMessage(err, 'err.register.fallback');
     } else {
-      f.serverError = `Kayıt tamamlanamadı: ${friendlyError(err, 'Lütfen bilgilerinizi kontrol edin.')}`;
+      f.serverError = {
+        key: 'err.register.failed',
+        params: { error: errorMessage(err, 'err.register.checkInfo') },
+      };
     }
     renderApp();
   }
@@ -583,7 +650,7 @@ async function loadLobby({ silent = false, quiet = false } = {}) {
   } catch (err) {
     if (seq !== lobbySeq) return;
     if (isAuthError(err)) return;
-    l.error = friendlyError(err, 'Oyun listesi yüklenemedi.');
+    l.error = errorMessage(err, 'err.lobby.load');
   } finally {
     if (seq === lobbySeq) {
       l.loading = false;
@@ -598,18 +665,18 @@ async function submitCreateGame() {
   if (f.pending) return;
   const errors = {};
   const name = f.name.trim();
-  if (!name) errors.name = 'Oyun adı gerekli.';
-  else if (name.length < 2) errors.name = 'Oyun adı en az 2 karakter olmalı.';
-  else if (name.length > 80) errors.name = 'Oyun adı en fazla 80 karakter olabilir.';
+  if (!name) errors.name = { key: 'v.create.nameRequired' };
+  else if (name.length < 2) errors.name = { key: 'v.create.nameMin' };
+  else if (name.length > 80) errors.name = { key: 'v.create.nameMax' };
   const turnsRaw = String(f.max_turns).trim();
   let maxTurns = 24;
   if (turnsRaw === '') {
     maxTurns = 24; // contract default
   } else if (!/^\d+$/.test(turnsRaw)) {
-    errors.max_turns = 'Tur sayısı 1–100 arasında bir tam sayı olmalı.';
+    errors.max_turns = { key: 'v.create.turnsInteger' };
   } else {
     maxTurns = Number(turnsRaw);
-    if (maxTurns < 1 || maxTurns > 100) errors.max_turns = 'Tur sayısı 1–100 arasında olmalı.';
+    if (maxTurns < 1 || maxTurns > 100) errors.max_turns = { key: 'v.create.turnsRange' };
   }
   f.errors = errors;
   f.serverError = '';
@@ -622,18 +689,20 @@ async function submitCreateGame() {
   renderApp();
   try {
     const game = await api.createGame({ name, max_turns: maxTurns });
-    if (!game || game.id === undefined || game.id === null) throw new ApiError('Oyun oluşturulamadı.', 0);
+    if (!game || game.id === undefined || game.id === null) {
+      throw new ApiError(t('err.create.failed'), 0, null, null, 'err.create.failed');
+    }
     f.pending = false;
     f.name = '';
     f.max_turns = '24';
     f.errors = {};
     f.serverError = '';
-    toast(`Oyun oluşturuldu: ${game.name || name}`, 'success');
+    toast(t('toast.gameCreated', { name: game.name || name }), 'success');
     navigate(`/game/${game.id}`);
   } catch (err) {
     f.pending = false;
     if (isAuthError(err)) return;
-    f.serverError = friendlyError(err, 'Oyun oluşturulamadı.');
+    f.serverError = errorMessage(err, 'err.create.failed');
     renderApp();
   }
 }
@@ -700,7 +769,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
     if (isAuthError(err)) return;
     g.loading = false;
     g.refreshing = false;
-    g.error = friendlyError(err, 'Oyun bilgileri yüklenemedi.');
+    g.error = errorMessage(err, 'err.game.load');
     renderApp();
     return;
   }
@@ -708,7 +777,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
   if (!game) {
     g.loading = false;
     g.refreshing = false;
-    g.error = 'Oyun bilgileri okunamadı.';
+    g.error = { key: 'err.game.unreadable' };
     renderApp();
     return;
   }
@@ -721,7 +790,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
   } else {
     g.players = Array.isArray(game.players) ? game.players : g.players;
     g.playersError = !playersRes.ok && !isAuthError(playersRes.error)
-      ? friendlyError(playersRes.error, 'Oyuncu listesi yüklenemedi.')
+      ? errorMessage(playersRes.error, 'err.players.load')
       : null;
   }
 
@@ -742,7 +811,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
     if (!myPlayerRes.ok && isAuthError(myPlayerRes.error)) return;
     g.generators = [];
     g.myPlayer = null;
-    g.myPlayerError = friendlyError(!myPlayerRes.ok ? myPlayerRes.error : null, 'Oyuncu bilgileriniz yüklenemedi.');
+    g.myPlayerError = errorMessage(!myPlayerRes.ok ? myPlayerRes.error : null, 'err.myPlayer.load');
     joined = false;
   }
   g.joined = joined;
@@ -753,7 +822,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
     g.stats = statsRes.value;
     g.statsError = null;
   } else if (!statsRes.ok && !isAuthError(statsRes.error)) {
-    g.statsError = friendlyError(statsRes.error, 'Sistem istatistikleri yüklenemedi.');
+    g.statsError = errorMessage(statsRes.error, 'err.stats.load');
   }
 
   if (sortAtStart === g.sortBy) {
@@ -761,7 +830,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
       g.leaderboard = lbRes.value;
       g.leaderboardError = null;
     } else if (!lbRes.ok && !isAuthError(lbRes.error)) {
-      g.leaderboardError = friendlyError(lbRes.error, 'Sıralama yüklenemedi.');
+      g.leaderboardError = errorMessage(lbRes.error, 'err.lb.load');
     }
   }
 
@@ -790,7 +859,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
   const errMsg = (entry, fallback) => {
     if (!entry || entry.ok) return null;
     if (isAuthError(entry.error)) return null;
-    return friendlyError(entry.error, fallback);
+    return errorMessage(entry.error, fallback);
   };
 
   if (joined) {
@@ -800,7 +869,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
       g.bidsError = null;
     } else {
       g.bids = [];
-      g.bidsError = errMsg(b, 'Aktif teklifler yüklenemedi.');
+      g.bidsError = errMsg(b, 'err.bids.load');
     }
     const all = phase2.bidsAll;
     if (all && all.ok && Array.isArray(all.value)) {
@@ -808,7 +877,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
       g.bidsAllError = null;
     } else {
       g.bidsAll = [];
-      g.bidsAllError = errMsg(all, 'Teklif geçmişi yüklenemedi.');
+      g.bidsAllError = errMsg(all, 'err.bidsAll.load');
     }
     const perf = phase2.performance;
     if (perf && perf.ok) {
@@ -816,7 +885,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
       g.performanceError = null;
     } else {
       g.performance = null;
-      g.performanceError = errMsg(perf, 'Performans bilgileriniz yüklenemedi.');
+      g.performanceError = errMsg(perf, 'err.perf.load');
     }
     const bf = state.bidForm;
     if (bf.editingBidId !== null && !g.bids.some((x) => Number(x.id) === Number(bf.editingBidId))) {
@@ -842,7 +911,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
       g.resultsError = null;
     } else {
       g.results = null;
-      g.resultsError = errMsg(r, 'Piyasa sonuçları yüklenemedi.');
+      g.resultsError = errMsg(r, 'err.results.load');
     }
     const ev = phase2.events;
     if (ev && ev.ok && Array.isArray(ev.value)) {
@@ -850,7 +919,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
       g.eventsError = null;
     } else {
       g.events = [];
-      g.eventsError = errMsg(ev, 'Olaylar yüklenemedi.');
+      g.eventsError = errMsg(ev, 'err.events.load');
     }
     const ph = phase2.priceHistory;
     if (ph && ph.ok && ph.value && typeof ph.value === 'object') {
@@ -858,7 +927,7 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
       g.priceHistoryError = null;
     } else {
       g.priceHistory = null;
-      g.priceHistoryError = errMsg(ph, 'Fiyat geçmişi yüklenemedi.');
+      g.priceHistoryError = errMsg(ph, 'err.ph.load');
     }
   } else {
     g.results = null;
@@ -911,7 +980,7 @@ async function refreshLeaderboard() {
   } catch (err) {
     if (seq !== leaderboardSeq) return;
     if (isAuthError(err)) return;
-    g.leaderboardError = friendlyError(err, 'Sıralama yüklenemedi.');
+    g.leaderboardError = errorMessage(err, 'err.lb.load');
   }
   if (state.route.name === 'game' && state.game.id === g.id) renderApp();
 }
@@ -929,10 +998,10 @@ async function submitJoinGame() {
   if (f.pending) return;
   const errors = {};
   const company = f.company_name.trim();
-  if (!company) errors.company_name = 'Şirket adı gerekli.';
-  else if (company.length < 2) errors.company_name = 'Şirket adı en az 2 karakter olmalı.';
-  else if (company.length > 60) errors.company_name = 'Şirket adı en fazla 60 karakter olabilir.';
-  if (!JOIN_ROLES.some((r) => r.value === f.role)) errors.role = 'Geçerli bir rol seçin.';
+  if (!company) errors.company_name = { key: 'v.join.companyRequired' };
+  else if (company.length < 2) errors.company_name = { key: 'v.join.companyMin' };
+  else if (company.length > 60) errors.company_name = { key: 'v.join.companyMax' };
+  if (!JOIN_ROLE_VALUES.includes(f.role)) errors.role = { key: 'v.roleInvalid' };
   f.errors = errors;
   f.serverError = '';
   if (Object.keys(errors).length) {
@@ -945,13 +1014,13 @@ async function submitJoinGame() {
   try {
     const player = await api.joinGame(d.id, { company_name: company, role: f.role });
     state.joinForm = null;
-    toast(`Oyuna katıldınız: ${player && player.company_name ? player.company_name : company}`, 'success');
+    toast(t('toast.joined', { company: player && player.company_name ? player.company_name : company }), 'success');
     startPolling();
     if (stillOnGame(d.id)) await loadGame(d.id, { silent: true });
   } catch (err) {
     if (state.joinForm) {
       state.joinForm.pending = false;
-      if (!isAuthError(err)) state.joinForm.serverError = friendlyError(err, 'Oyuna katılınamadı.');
+      if (!isAuthError(err)) state.joinForm.serverError = errorMessage(err, 'err.join.failed');
     }
     if (isAuthError(err)) return;
     renderApp();
@@ -965,31 +1034,32 @@ function confirmStartGame() {
   const players = g.players.length ? g.players : (Array.isArray(d.players) ? d.players : []);
   const humans = players.filter((p) => p && !p.is_ai).length;
   const willAddAi = humans === 1;
+  const aiLine = willAddAi
+    ? esc(t('confirm.start.li2Ai'))
+    : esc(t('confirm.start.li2Multi', { count: humans }));
   openConfirm({
-    title: 'Oyunu başlat',
+    title: t('confirm.start.title'),
     iconName: 'play',
     tone: 'primary',
-    confirmLabel: 'Oyunu Başlat',
-    bodyHtml: `<p><strong>${esc(d.name || 'Oyun')}</strong> başlatılacak ve <strong>1. tur</strong> açılacak.</p>
+    confirmLabel: t('master.startBtn'),
+    bodyHtml: `<p><strong>${esc(d.name || t('lobby.untitled'))}</strong> ${esc(t('confirm.start.bodyPre'))} <strong>${esc(t('confirm.start.bodyTurn'))}</strong> ${esc(t('confirm.start.bodyPost'))}</p>
       <ul class="confirm-list">
-        <li>Oyun durumu “Devam Ediyor” olur; oyuncular teklif verebilir.</li>
-        <li>${willAddAi
-          ? 'Tek insan oyuncu olduğunuz için masaya otomatik olarak <strong>AI Balanced</strong> adlı yapay zekâ rakibi eklenir.'
-          : `${esc(String(humans))} insan oyuncuyla başlanır; ek yapay zekâ rakibi eklenmez.`}</li>
-        <li>Turu ilerletmek yine oyun yöneticisinin (sizin) kontrolünde olur.</li>
+        <li>${esc(t('confirm.start.li1'))}</li>
+        <li>${aiLine}</li>
+        <li>${esc(t('confirm.start.li3'))}</li>
       </ul>`,
     onConfirm: async () => {
-      setModalBusy(true, 'Başlatılıyor…');
+      setModalBusy(true, t('confirm.start.busy'));
       try {
         const res = await api.startGame(d.id);
         closeModal(true);
         resetBidForm(state.bidForm, { keepContext: true });
         const aiAdded = res && Number(res.ai_players_added) > 0 ? Number(res.ai_players_added) : 0;
-        toast(aiAdded > 0 ? `Oyun başladı! 1. tur açıldı ve ${aiAdded} yapay zekâ rakibi eklendi.` : 'Oyun başladı! 1. tur açıldı.', 'success');
+        toast(aiAdded > 0 ? t('toast.startAi', { count: aiAdded }) : t('toast.startNoAi'), 'success');
         if (stillOnGame(g.id)) await loadGame(g.id, { silent: true });
       } catch (err) {
         if (isAuthError(err)) return;
-        setModalError(friendlyError(err, 'Oyun başlatılamadı.'));
+        setModalError(errorMessage(err, 'err.start.failed'));
       }
     },
   });
@@ -1002,42 +1072,50 @@ function confirmAdvanceTurn() {
   const turn = Number(d.current_turn);
   const maxTurns = Number(d.max_turns);
   const isLast = turn >= maxTurns;
+  const nextTurnLine = isLast
+    ? esc(t('confirm.advance.liLast'))
+    : `${esc(t('confirm.advance.liNext', { turn: turn + 1 }))}`;
   openConfirm({
-    title: `Turu ilerlet: Tur ${turn}`,
+    title: t('confirm.advance.title', { turn }),
     iconName: 'step',
     tone: 'primary',
-    confirmLabel: isLast ? 'Son Turu İşle' : 'Turu İlerlet',
-    bodyHtml: `<p><strong>Tur ${esc(turn)}</strong> için piyasa takası çalıştırılacak: yapay zekâ rakipler teklif verecek, teklifler saat saat eşleşecek, uzlaştırma yapılacak ve rastgele talep/bakım olayları uygulanacak.</p>
+    confirmLabel: isLast ? t('confirm.advance.confirmLast') : t('confirm.advance.confirm'),
+    bodyHtml: `<p><strong>${esc(t('unit.turn', { turn }))}</strong> ${esc(t('confirm.advance.bodyPre'))}</p>
       <ul class="confirm-list">
-        <li>${isLast
-          ? 'Bu son tur; işlendikten sonra oyun <strong>tamamlanacak</strong> ve final sıralaması açıklanacak.'
-          : `İşlemden sonra sıradaki tur <strong>Tur ${esc(turn + 1)}</strong> olacak.`}</li>
-        <li>Bu işlem geri alınamaz; tur yeniden işlenemez.</li>
+        <li>${nextTurnLine}</li>
+        <li>${esc(t('confirm.advance.liIrreversible'))}</li>
       </ul>`,
     onConfirm: async () => {
-      setModalBusy(true, 'Takas çalıştırılıyor…');
+      setModalBusy(true, t('confirm.advance.busy'));
       try {
         const res = await api.advanceTurn(d.id);
         closeModal(true);
         resetBidForm(state.bidForm, { keepContext: true });
         const processed = res && res.processed_turn !== undefined ? res.processed_turn : turn;
-        const parts = [`Tur ${processed} işlendi`];
-        if (res && Number.isFinite(Number(res.market_results_count))) parts.push(`${Number(res.market_results_count)} saatlik sonuç`);
-        if (res && Array.isArray(res.events) && res.events.length) parts.push(`${res.events.length} olay`);
+        const parts = [t('toast.turnProcessed', { turn: processed })];
+        if (res && Number.isFinite(Number(res.market_results_count))) {
+          parts.push(t('toast.resultsCount', { count: Number(res.market_results_count) }));
+        }
+        if (res && Array.isArray(res.events) && res.events.length) {
+          parts.push(t('toast.eventsCount', { count: res.events.length }));
+        }
         const finalStatus = res && res.status ? res.status : (isLast ? 'completed' : 'in_progress');
         const tail = finalStatus === 'completed'
-          ? 'Oyun tamamlandı! Final sıralamasını inceleyebilirsiniz.'
-          : `Sıradaki tur: Tur ${res && res.turn !== undefined ? res.turn : turn + 1}.`;
+          ? t('toast.gameCompletedTail')
+          : t('toast.nextTurnTail', { turn: res && res.turn !== undefined ? res.turn : turn + 1 });
         toast(`${parts.join(' · ')}. ${tail}`, 'success');
         const evs = res && Array.isArray(res.events) ? res.events : [];
         if (evs.length) {
           const first = evs[0] || {};
-          toast(`Tur ${processed} olayı: ${first.description || first.event_type || 'Piyasa olayı'}`, 'info');
+          const description = first.description
+            ? translateEventDescription(first.description, first.event_type)
+            : (first.event_type ? eventTypeLabel(first.event_type) : '');
+          toast(t('toast.turnEvent', { turn: processed, description: description || t('toast.turnEventFallback') }), 'info');
         }
         if (stillOnGame(g.id)) await loadGame(g.id, { silent: true });
       } catch (err) {
         if (isAuthError(err)) return;
-        setModalError(friendlyError(err, 'Tur ilerletilemedi.'));
+        setModalError(errorMessage(err, 'err.advance.failed'));
       }
     },
   });
@@ -1065,14 +1143,19 @@ function validateBidForm() {
   const gen = gens.find((x) => Number(x.id) === Number(bf.generatorId)) || null;
 
   if (!gen) {
-    errors.generator = 'Geçerli bir santral seçin.';
+    errors.generator = { key: 'v.bid.generatorInvalid' };
   } else if (genStatusTone(gen.status) !== 'online') {
-    errors.generator = `Seçilen santral çevrimiçi değil (${genStatusLabel(gen.status).toLocaleLowerCase('tr-TR')}); teklif verilemez.`;
+    errors.generator = {
+      key: 'v.bid.generatorOffline',
+      params: { status: genStatusLabel(gen.status).toLocaleLowerCase(getLocale()) },
+    };
   }
 
   const hour = Number(bf.deliveryHour);
-  if (!Number.isInteger(hour) || hour < 1 || hour > 24) errors.form = 'Teslim saati 1–24 arasında olmalı.';
-  if (blocks.length < 1 || blocks.length > MAX_BID_BLOCKS) errors.form = `Teklif 1–${MAX_BID_BLOCKS} blok içermeli.`;
+  if (!Number.isInteger(hour) || hour < 1 || hour > 24) errors.form = { key: 'v.bid.hourRange' };
+  if (blocks.length < 1 || blocks.length > MAX_BID_BLOCKS) {
+    errors.form = { key: 'v.bid.blockCount', params: { max: MAX_BID_BLOCKS } };
+  }
 
   const parsed = [];
   let total = 0;
@@ -1083,23 +1166,23 @@ function validateBidForm() {
     const price = parseLocaleNumber(b.price_eur_per_mwh);
     const e = errors.blocks[i];
     if (qty === null) {
-      e.quantity_mw = 'Geçerli bir miktar girin.';
+      e.quantity_mw = { key: 'v.bid.qtyInvalid' };
       anyBad = true;
     } else if (qty < 1) {
-      e.quantity_mw = 'Miktar en az 1 MW olmalı.';
+      e.quantity_mw = { key: 'v.bid.qtyMin' };
       anyBad = true;
     } else if (qty > 100000) {
-      e.quantity_mw = 'Miktar çok büyük görünüyor.';
+      e.quantity_mw = { key: 'v.bid.qtyMax' };
       anyBad = true;
     }
     if (price === null) {
-      e.price_eur_per_mwh = 'Geçerli bir fiyat girin.';
+      e.price_eur_per_mwh = { key: 'v.bid.priceInvalid' };
       anyBad = true;
     } else if (price < 0 || price > 500) {
-      e.price_eur_per_mwh = 'Fiyat 0–500 €/MWh aralığında olmalı.';
+      e.price_eur_per_mwh = { key: 'v.bid.priceRange' };
       anyBad = true;
     } else if (prevPrice !== null && price <= prevPrice) {
-      e.price_eur_per_mwh = `Fiyat önceki bloktan yüksek olmalı (önceki: ${formatNumber(prevPrice, 2)} €/MWh).`;
+      e.price_eur_per_mwh = { key: 'v.bid.priceAscending', params: { prev: formatNumber(prevPrice, 2) } };
       anyBad = true;
     }
     if (price !== null) prevPrice = price;
@@ -1109,7 +1192,10 @@ function validateBidForm() {
 
   const cap = gen ? num(gen.capacity_mw) : null;
   if (gen && cap !== null && total > cap + 1e-9) {
-    errors.form = `Toplam miktar (${formatNumber(total, 1)} MW) santral kapasitesini (${formatNumber(cap, 0)} MW) aşıyor.`;
+    errors.form = {
+      key: 'v.bid.totalOverCapacity',
+      params: { total: formatNumber(total, 1), cap: formatNumber(cap, 0) },
+    };
   }
 
   const valid = !!gen && !errors.generator && !errors.form && !anyBad;
@@ -1150,7 +1236,7 @@ async function submitBid() {
   const bf = state.bidForm;
   if (!d || bf.pending) return;
   if (d.status !== 'in_progress') {
-    toast(d.status === 'completed' ? 'Oyun tamamlandı; yeni teklif verilemez.' : 'Oyun henüz başlamadı; teklifler oyun başlayınca açılır.', 'warn');
+    toast(d.status === 'completed' ? t('toast.bidLockedDone') : t('toast.bidLockedSetup'), 'warn');
     return;
   }
   if (!g.joined) return;
@@ -1170,17 +1256,19 @@ async function submitBid() {
     const saved = wasEditing ? await api.patchBid(editingId, payload) : await api.submitBid(payload);
     const hour = saved && saved.delivery_hour !== undefined ? saved.delivery_hour : payload.delivery_hour;
     const genObj = (state.game.generators || []).find((x) => Number(x.id) === payload.generator_id);
-    const genName = (saved && saved.generator_name) || (genObj && genObj.name) || 'Santral';
+    const genName = (saved && saved.generator_name) || (genObj && genObj.name) || t('gen.defaultName');
     bf.pending = false;
     resetBidForm(bf, { keepContext: true });
-    toast(wasEditing ? `Teklif güncellendi: ${hourLabel(hour)} · ${genName}` : `Teklif kaydedildi: ${hourLabel(hour)} · ${genName}`, 'success');
+    toast(t(wasEditing ? 'toast.bidUpdated' : 'toast.bidSaved', { hour: hourLabel(hour), gen: genName }), 'success');
     if (stillOnGame(g.id)) await loadGame(g.id, { silent: true });
   } catch (err) {
     bf.pending = false;
     if (isAuthError(err)) return;
-    bf.generalError = friendlyError(err, 'Teklif gönderilemedi.');
+    const base = errorMessage(err, 'err.bid.submitFailed');
     if (bf.editingBidId !== null && err instanceof ApiError && (err.status === 400 || err.status === 404)) {
-      bf.generalError += ' Teklif artık aktif olmayabilir; “Vazgeç” deyip yeni teklif olarak gönderebilirsiniz.';
+      bf.generalError = { key: 'err.bid.editStaleCombo', params: { error: base } };
+    } else {
+      bf.generalError = base;
     }
     renderApp();
   }
@@ -1205,7 +1293,7 @@ function onBidHour(hour) {
 function onBidAddBlock() {
   const bf = state.bidForm;
   if (bf.blocks.length >= MAX_BID_BLOCKS) {
-    toast(`En fazla ${MAX_BID_BLOCKS} blok ekleyebilirsiniz.`, 'warn');
+    toast(t('toast.maxBlocks', { max: MAX_BID_BLOCKS }), 'warn');
     return;
   }
   bf.blocks.push({ quantity_mw: '', price_eur_per_mwh: '' });
@@ -1224,26 +1312,28 @@ function onBidRemoveBlock(index) {
   renderApp();
 }
 
+/** Serialize a number for a bid input using the active locale's decimal mark ("," for TR, "." for EN). Both are accepted by parseLocaleNumber in either language. */
 function numberToBidInput(value) {
   const n = num(value);
   if (n === null) return '';
   const rounded = Math.round(n * 100) / 100;
-  return String(rounded).replace('.', ',');
+  const sep = getLang() === 'tr' ? ',' : '.';
+  return String(rounded).replace('.', sep);
 }
 
 function onBidEdit(bidId) {
   const g = state.game;
   const bf = state.bidForm;
   if (!g.data || g.data.status !== 'in_progress') {
-    toast('Yalnızca devam eden oyunda teklifler düzenlenebilir.', 'warn');
+    toast(t('toast.bidEditOnlyInProgress'), 'warn');
     return;
   }
   const bid = (g.bids || []).find((b) => Number(b.id) === Number(bidId));
   if (!bid) {
-    toast('Teklif bulunamadı; liste yenilenmiş olabilir.', 'error');
+    toast(t('toast.bidNotFound'), 'error');
     return;
   }
-  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || 'Santral';
+  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || t('gen.defaultName');
   const blocks = Array.isArray(bid.blocks) && bid.blocks.length ? bid.blocks.slice(0, MAX_BID_BLOCKS) : [{ quantity_mw: '', price_eur_per_mwh: '' }];
   bf.editingBidId = bid.id;
   bf.editingLabel = `${hourLabel(bid.delivery_hour)} · ${genName}`;
@@ -1281,36 +1371,36 @@ function confirmCancelBid(bidId) {
   if (!d || d.status !== 'in_progress') return;
   const bid = (g.bids || []).find((b) => Number(b.id) === Number(bidId));
   if (!bid) {
-    toast('Teklif bulunamadı; liste yenilenmiş olabilir.', 'error');
+    toast(t('toast.bidNotFound'), 'error');
     return;
   }
-  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || 'Santral';
+  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || t('gen.defaultName');
   const blocks = Array.isArray(bid.blocks) ? bid.blocks : [];
   const total = blocks.reduce((s, b) => s + (num(b && b.quantity_mw) ?? 0), 0);
   openConfirm({
-    title: 'Teklifi iptal et',
+    title: t('confirm.cancelBid.title'),
     tone: 'danger',
     iconName: 'trash',
-    confirmLabel: 'Teklifi İptal Et',
-    cancelLabel: 'Vazgeç',
-    bodyHtml: `<p><strong>${esc(hourLabel(bid.delivery_hour))} · ${esc(genName)}</strong> için aktif teklifiniz iptal edilecek.</p>
+    confirmLabel: t('confirm.cancelBid.confirm'),
+    cancelLabel: t('common.cancel'),
+    bodyHtml: `<p><strong>${esc(hourLabel(bid.delivery_hour))} · ${esc(genName)}</strong> ${esc(t('confirm.cancelBid.body'))}</p>
       <ul class="confirm-list">
-        <li>Toplam miktar: <strong class="mono">${esc(formatNumber(total, 0))} MW</strong></li>
-        <li>Blok sayısı: <strong class="mono">${esc(String(blocks.length))}</strong></li>
+        <li>${esc(t('confirm.cancelBid.total'))} <strong class="mono">${esc(formatNumber(total, 0))} MW</strong></li>
+        <li>${esc(t('confirm.cancelBid.blocks'))} <strong class="mono">${esc(String(blocks.length))}</strong></li>
       </ul>
-      <p class="muted">İptal edilen teklif takasta eşleşmez; bu işlem geri alınamaz.</p>`,
+      <p class="muted">${esc(t('confirm.cancelBid.note'))}</p>`,
     onConfirm: async () => {
-      setModalBusy(true, 'İptal ediliyor…');
+      setModalBusy(true, t('confirm.cancelBid.busy'));
       try {
         await api.deleteBid(bid.id);
         closeModal(true);
         const bf = state.bidForm;
         if (bf.editingBidId !== null && Number(bf.editingBidId) === Number(bid.id)) resetBidForm(bf, { keepContext: true });
-        toast(`${hourLabel(bid.delivery_hour)} · ${genName} teklifi iptal edildi.`, 'success');
+        toast(t('toast.bidCancelled', { hour: hourLabel(bid.delivery_hour), gen: genName }), 'success');
         if (stillOnGame(g.id)) await loadGame(g.id, { silent: true });
       } catch (err) {
         if (isAuthError(err)) return;
-        setModalError(friendlyError(err, 'Teklif iptal edilemedi.'));
+        setModalError(errorMessage(err, 'err.bid.cancelFailed'));
       }
     },
   });
@@ -1357,6 +1447,9 @@ function handleClick(event) {
       break;
     case 'modal-confirm':
       runModalConfirm();
+      break;
+    case 'set-lang':
+      switchLanguage(target.getAttribute('data-lang'));
       break;
     case 'logout':
       doLogout();
@@ -1483,6 +1576,8 @@ function handleKeydown(event) {
 /* ------------------------------------------------------------------ */
 
 function boot() {
+  initLang(); // restore saved language (default tr) and sync <html lang>
+  applyChrome(); // localize static shell (skip link, splash, toast region, meta)
   setUnauthorizedHandler(handleUnauthorized);
   restoreSession();
   window.addEventListener('hashchange', handleRoute);
