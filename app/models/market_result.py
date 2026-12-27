@@ -15,7 +15,7 @@ class MarketResult(Base):
     id = Column(Integer, primary_key=True, index=True)
     game_id = Column(Integer, ForeignKey("games.id"), nullable=False, index=True)
     turn = Column(Integer, nullable=False)
-    hour = Column(Integer, nullable=False)  # Hour of the day (0-23)
+    hour = Column(Integer, nullable=False)  # Delivery hour of the day (1-24)
     market_type = Column(String(20), nullable=False, default="day_ahead")
     clearing_price = Column(Float, nullable=False)  # €/MWh
     demand_forecast = Column(Float, nullable=False)  # MW

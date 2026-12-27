@@ -68,9 +68,9 @@ class TestMarketClearing:
         test_db.add(bid2)
         test_db.flush()
 
-        # Create load (demand = 60 MW)
+        # Create load (forecast 70 MW: actual 56-84 MW, so both 50 MW bids are needed)
         load = Load(game_id=game.id, bus_id=bus.id, hour=5, turn=1,
-                   demand_mw=0, demand_forecast_mw=60)
+                   demand_mw=0, demand_forecast_mw=70)
         test_db.add(load)
         test_db.commit()
 
@@ -94,7 +94,7 @@ class TestMarketClearing:
         # Gen1 (expensive) should be partially accepted for remaining demand
         assert bid1.accepted_quantity > 0
         # Total accepted should approximate actual demand
-        assert abs((bid1.accepted_quantity + bid2.accepted_quantity) - result.demand_actual) < 20  # Within 20 MW
+        assert abs((bid1.accepted_quantity + bid2.accepted_quantity) - result.demand_actual) < 0.01
 
     def test_market_clearing_price_extraction(self, test_db: Session, market_clearing_service: MarketClearingService):
         """Market clearing price should equal marginal (highest accepted) bid price."""

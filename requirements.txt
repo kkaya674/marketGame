@@ -4,6 +4,8 @@ uvicorn[standard]==0.34.0
 sqlalchemy==2.0.36
 alembic==1.14.0
 passlib[bcrypt]==1.7.4
+# passlib 1.7.4 is incompatible with bcrypt>=4.1 (and 5.x); keep the compatible wheel
+bcrypt==4.0.1
 python-jose[cryptography]==3.3.0
 python-multipart==0.0.20
 pydantic==2.10.5
@@ -12,8 +14,9 @@ python-dotenv==1.0.1
 email-validator==2.2.0
 
 # Scientific computing
+# pandapower 2.14.9 requires scipy<1.14; use 1.13.1 (supports Python 3.10-3.12)
 numpy==1.26.4
-scipy==1.14.1
+scipy==1.13.1
 pandas==2.2.3
 
 # Power systems and network analysis
@@ -22,3 +25,6 @@ networkx==3.3
 
 # Linear optimization (for market clearing with constraints)
 scikit-learn==1.5.2
+
+# PostgreSQL driver (Railway / production)
+psycopg2-binary==2.9.10

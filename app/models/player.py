@@ -32,5 +32,19 @@ class Player(Base):
     contracts = relationship("Contract", back_populates="player", cascade="all, delete-orphan")
     transactions = relationship("Transaction", back_populates="player", cascade="all, delete-orphan")
 
+    @property
+    def username(self) -> str:
+        """Username of the linked user account."""
+        return self.user.username if self.user is not None else ""
+
+    @property
+    def is_ai(self) -> bool:
+        """Whether this player is controlled by the AI."""
+        if self.strategy:
+            return True
+        if self.user is not None and (self.user.username or "").startswith("ai_"):
+            return True
+        return False
+
     def __repr__(self):
         return f"<Player(id={self.id}, company='{self.company_name}', role='{self.role}', balance=€{self.cash_balance:,.2f})>"

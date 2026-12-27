@@ -1,198 +1,76 @@
-"""Seed database with initial development data."""
+"""Seed database with initial development data.
+
+Uses the same world-provisioning service as the API so the seeded game is
+immediately playable (4-bus/3-line network, 24h demand for every turn, starter
+generator portfolios for joined players).
+"""
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from app.db.database import SessionLocal, init_db
-from app.models import User, Game, Bus, Line, Generator, Player
-from app.utils.security import hash_password
-from datetime import datetime
+from app.db.database import SessionLocal, init_db  # noqa: E402
+from app.models import Game, User  # noqa: E402
+from app.services.game_service import GameService  # noqa: E402
+from app.utils.security import hash_password  # noqa: E402
+
+
+def _get_or_create_user(db, username, email, password, role):
+    user = db.query(User).filter(User.username == username).first()
+    if user:
+        return user
+    user = User(
+        username=username,
+        email=email,
+        hashed_password=hash_password(password),
+        role=role,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
 
 
 def seed_database():
     """Populate database with sample data for development."""
-    
-    # Initialize database
     init_db()
-    
     db = SessionLocal()
     try:
         print("Seeding database...")
-        
-        # Create users
-        admin = User(
-            username="admin",
-            email="admin@marketgame.com",
-            hashed_password=hash_password("admin123"),
-            role="admin"
-        )
-        
-        gm_user = User(
-            username="gamemaster",
-            email="gm@marketgame.com",
-            hashed_password=hash_password("gm123"),
-            role="gm"
-        )
-        
-        player1 = User(
-            username="player1",
-            email="player1@example.com",
-            hashed_password=hash_password("player123"),
-            role="genco"
-        )
-        
-        player2 = User(
-            username="player2",
-            email="player2@example.com",
-            hashed_password=hash_password("player123"),
-            role="genco"
-        )
-        
-        db.add_all([admin, gm_user, player1, player2])
-        db.commit()
-        print(f"✓ Created {4} users")
-        
-        # Create a sample game
-        game = Game(
-            name="Demo Game - 4-Zone Network",
-            status="setup",
-            current_turn=0,
-            max_turns=30,
-            created_by=gm_user.id,
-            network_config='{"zones": 4, "buses": 8, "lines": 12}'
-        )
-        db.add(game)
-        db.commit()
-        print(f"✓ Created game: {game.name}")
-        
-        # Create network buses
-        buses = [
-            Bus(game_id=game.id, name="North-1", zone="North", voltage_kv=400.0),
-            Bus(game_id=game.id, name="North-2", zone="North", voltage_kv=400.0),
-            Bus(game_id=game.id, name="South-1", zone="South", voltage_kv=400.0),
-            Bus(game_id=game.id, name="South-2", zone="South", voltage_kv=400.0),
-        ]
-        db.add_all(buses)
-        db.commit()
-        print(f"✓ Created {len(buses)} buses")
-        
-        # Create transmission lines
-        lines = [
-            Line(
-                game_id=game.id,
-                name="North-1 to North-2",
-                from_bus_id=buses[0].id,
-                to_bus_id=buses[1].id,
-                length_km=50.0,
-                max_capacity_mva=1000.0,
-                status="online"
-            ),
-            Line(
-                game_id=game.id,
-                name="North-2 to South-1",
-                from_bus_id=buses[1].id,
-                to_bus_id=buses[2].id,
-                length_km=100.0,
-                max_capacity_mva=800.0,
-                status="online"
-            ),
-            Line(
-                game_id=game.id,
-                name="South-1 to South-2",
-                from_bus_id=buses[2].id,
-                to_bus_id=buses[3].id,
-                length_km=50.0,
-                max_capacity_mva=1000.0,
-                status="online"
-            ),
-        ]
-        db.add_all(lines)
-        db.commit()
-        print(f"✓ Created {len(lines)} transmission lines")
-        
-        # Create players in the game
-        game_player1 = Player(
-            game_id=game.id,
-            user_id=player1.id,
-            company_name="PowerGen North",
-            role="genco",
-            cash_balance=1000000.0
-        )
-        
-        game_player2 = Player(
-            game_id=game.id,
-            user_id=player2.id,
-            company_name="Energy South",
-            role="genco",
-            cash_balance=1000000.0
-        )
-        
-        db.add_all([game_player1, game_player2])
-        db.commit()
-        print(f"✓ Created {2} players in game")
-        
-        # Create sample generators
-        generators = [
-            Generator(
-                game_id=game.id,
-                player_id=game_player1.id,
-                name="Coal Plant North",
-                gen_type="Coal",
-                capacity_mw=500.0,
-                bus_id=buses[0].id,
-                marginal_cost=35.0,
-                co2_ton_per_mwh=0.95,
-                status="online"
-            ),
-            Generator(
-                game_id=game.id,
-                player_id=game_player1.id,
-                name="Wind Farm North",
-                gen_type="Wind",
-                capacity_mw=200.0,
-                bus_id=buses[1].id,
-                marginal_cost=0.0,
-                co2_ton_per_mwh=0.0,
-                availability=0.35,
-                status="online"
-            ),
-            Generator(
-                game_id=game.id,
-                player_id=game_player2.id,
-                name="Gas Plant South",
-                gen_type="Gas",
-                capacity_mw=400.0,
-                bus_id=buses[2].id,
-                marginal_cost=45.0,
-                co2_ton_per_mwh=0.42,
-                status="online"
-            ),
-            Generator(
-                game_id=game.id,
-                player_id=game_player2.id,
-                name="Solar Farm South",
-                gen_type="Solar",
-                capacity_mw=150.0,
-                bus_id=buses[3].id,
-                marginal_cost=0.0,
-                co2_ton_per_mwh=0.0,
-                availability=0.25,
-                status="online"
-            ),
-        ]
-        db.add_all(generators)
-        db.commit()
-        print(f"✓ Created {len(generators)} generators")
-        
+        _get_or_create_user(db, "admin", "admin@marketgame.com", "admin123", "admin")
+        gm_user = _get_or_create_user(db, "gamemaster", "gm@marketgame.com", "gm123", "gm")
+        player1 = _get_or_create_user(db, "player1", "player1@example.com", "player123", "genco")
+        player2 = _get_or_create_user(db, "player2", "player2@example.com", "player123", "genco")
+        print("✓ Users ready (admin, gamemaster, player1, player2)")
+
+        existing_game = db.query(Game).filter(Game.name == "Demo Game - 4-Zone Network").first()
+        if existing_game:
+            print(f"✓ Demo game already exists (id={existing_game.id})")
+        else:
+            game_service = GameService(db)
+            game = game_service.create_game(
+                gm_user.id,
+                SimpleNamespace(
+                    name="Demo Game - 4-Zone Network",
+                    max_turns=24,
+                    network_config={"zones": 4, "buses": 4, "lines": 3},
+                ),
+            )
+            game_service.add_human_player(game, player1.id, "PowerGen North", "genco")
+            game_service.add_human_player(game, player2.id, "Energy South", "genco")
+            print(
+                f"✓ Created game '{game.name}' (id={game.id}) with 4 buses, 3 lines, "
+                "24h demand for 24 turns and starter generators"
+            )
+
         print("\n✅ Database seeded successfully!")
-        print(f"\nTest credentials:")
-        print(f"  Admin: admin / admin123")
-        print(f"  GM: gamemaster / gm123")
-        print(f"  Player1: player1 / player123")
-        print(f"  Player2: player2 / player123")
-        
+        print("\nTest credentials:")
+        print("  Admin: admin / admin123")
+        print("  GM: gamemaster / gm123")
+        print("  Player1: player1 / player123")
+        print("  Player2: player2 / player123")
     except Exception as e:
         print(f"❌ Error seeding database: {e}")
         db.rollback()

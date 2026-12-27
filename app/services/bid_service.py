@@ -1,12 +1,57 @@
 """Bid submission service for market bidding logic."""
 
 import json
-from sqlalchemy.orm import Session
-from typing import List, Dict, Any
+import math
 from datetime import datetime
+from typing import Any, Dict, List
 
-from app.models import Bid, Generator, Player, Game
-from app.db.database import Base
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.models import Bid, Game, Generator, Player
+from app.schemas import BidBlockSchema, BidInfo
+
+
+def bid_blocks(bid: Bid) -> List[Dict[str, float]]:
+    """Safely return a bid's deserialized block list."""
+    try:
+        blocks = bid.bid_blocks_list
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(blocks, list):
+        return []
+    normalized: List[Dict[str, float]] = []
+    for block in blocks:
+        if isinstance(block, dict):
+            normalized.append(
+                {
+                    "quantity_mw": float(block.get("quantity_mw", 0.0)),
+                    "price_eur_per_mwh": float(block.get("price_eur_per_mwh", 0.0)),
+                }
+            )
+    return normalized
+
+
+def bid_to_info(bid: Bid) -> BidInfo:
+    """Serialize a Bid ORM object to the API BidInfo contract shape."""
+    generator_name = ""
+    if bid.generator is not None and bid.generator.name:
+        generator_name = bid.generator.name
+    return BidInfo(
+        id=bid.id,
+        game_id=bid.game_id,
+        player_id=bid.player_id,
+        generator_id=bid.generator_id,
+        generator_name=generator_name,
+        market_type=bid.market_type,
+        delivery_hour=int(bid.delivery_end or bid.delivery_start or 0),
+        delivery_start=bid.delivery_start,
+        delivery_end=bid.delivery_end,
+        blocks=[BidBlockSchema(**block) for block in bid_blocks(bid)],
+        accepted_quantity=float(bid.accepted_quantity or 0.0),
+        status=bid.status,
+        submitted_at=bid.submitted_at,
+    )
 
 
 class BidService:
@@ -16,210 +61,228 @@ class BidService:
         """Initialize with database session."""
         self.db = db
 
+    # ------------------------------------------------------------------
+    # Submit
+    # ------------------------------------------------------------------
     def submit_bid(
+        self,
+        player_id: int,
+        generator_id: int,
+        market_type: str,
+        blocks: List[Any],
+        delivery_hour: int,
+        commit: bool = True,
+    ) -> Bid:
+        """Submit a new bid or replace an existing active bid for the same generator/hour."""
+        normalized_blocks = self._normalize_blocks(blocks)
+        generator = self._validate_bid(
+            player_id, generator_id, market_type, normalized_blocks, delivery_hour
+        )
+
+        game = self.db.query(Game).filter(Game.id == generator.game_id).first()
+        if not game:  # pragma: no cover - FK guarantees game
+            raise ValueError("Game not found")
+        if game.status != "in_progress":
+            raise ValueError("Game is not in progress")
+        if generator.status != "online":
+            raise ValueError(
+                f"Generator {generator.name} is not online (status: {generator.status})"
+            )
+
+        turn = int(game.current_turn or 0)
+
+        # Cancel any existing active bid for same generator/hour/turn.
+        existing_bids = (
+            self.db.query(Bid)
+            .filter(
+                Bid.game_id == generator.game_id,
+                Bid.player_id == player_id,
+                Bid.generator_id == generator_id,
+                Bid.delivery_end == delivery_hour,
+                Bid.market_type == market_type,
+                Bid.status == "active",
+                or_(Bid.turn == turn, Bid.turn.is_(None)),
+            )
+            .all()
+        )
+        for existing_bid in existing_bids:
+            existing_bid.status = "cancelled"
+        if existing_bids:
+            self.db.flush()
+
+        bid = Bid(
+            game_id=generator.game_id,
+            player_id=player_id,
+            generator_id=generator_id,
+            turn=turn,
+            market_type=market_type,
+            delivery_start=delivery_hour,
+            delivery_end=delivery_hour,
+            bid_blocks=json.dumps(normalized_blocks),
+            quantity_mw=sum(b["quantity_mw"] for b in normalized_blocks),
+            price_eur_per_mwh=min(b["price_eur_per_mwh"] for b in normalized_blocks),
+            status="active",
+            accepted_quantity=0.0,
+            submitted_at=datetime.utcnow(),
+        )
+        self.db.add(bid)
+        if commit:
+            self.db.commit()
+            self.db.refresh(bid)
+        else:
+            self.db.flush()
+        return bid
+
+    # ------------------------------------------------------------------
+    # Cancel
+    # ------------------------------------------------------------------
+    def cancel_bid(self, player_id: int, bid_id: int, commit: bool = True) -> Bid:
+        """Cancel an active bid owned by the player."""
+        bid = self.db.query(Bid).filter(Bid.id == bid_id).first()
+        if not bid:
+            raise ValueError(f"Bid {bid_id} not found")
+        if bid.player_id != player_id:
+            raise ValueError("Player does not own this bid")
+        if bid.status != "active":
+            raise ValueError(f"Cannot cancel bid with status '{bid.status}'")
+
+        bid.status = "cancelled"
+        if commit:
+            self.db.commit()
+            self.db.refresh(bid)
+        else:
+            self.db.flush()
+        return bid
+
+    # ------------------------------------------------------------------
+    # Modify
+    # ------------------------------------------------------------------
+    def modify_bid(
+        self,
+        player_id: int,
+        bid_id: int,
+        new_blocks: List[Any],
+        commit: bool = True,
+    ) -> Bid:
+        """Validate new blocks, cancel old bid and submit a replacement."""
+        existing_bid = self.db.query(Bid).filter(Bid.id == bid_id).first()
+        if not existing_bid or existing_bid.player_id != player_id:
+            raise ValueError("Bid not found or does not belong to player")
+        if existing_bid.status != "active":
+            raise ValueError(f"Cannot modify bid with status '{existing_bid.status}'")
+        if existing_bid.generator_id is None:
+            raise ValueError("Bid has no generator and cannot be modified")
+
+        normalized_blocks = self._normalize_blocks(new_blocks)
+        generator = self._validate_bid(
+            player_id,
+            existing_bid.generator_id,
+            existing_bid.market_type,
+            normalized_blocks,
+            existing_bid.delivery_end,
+        )
+        game = self.db.query(Game).filter(Game.id == generator.game_id).first()
+        if game and game.status != "in_progress":
+            raise ValueError("Game is not in progress")
+        if generator.status != "online":
+            raise ValueError(
+                f"Generator {generator.name} is not online (status: {generator.status})"
+            )
+
+        # All validation passed - now replace atomically.
+        self.cancel_bid(player_id, bid_id, commit=False)
+        new_bid = self.submit_bid(
+            player_id=player_id,
+            generator_id=existing_bid.generator_id,
+            market_type=existing_bid.market_type,
+            blocks=normalized_blocks,
+            delivery_hour=existing_bid.delivery_end,
+            commit=False,
+        )
+        if commit:
+            self.db.commit()
+            self.db.refresh(new_bid)
+        return new_bid
+
+    # ------------------------------------------------------------------
+    # Validation helpers
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _normalize_blocks(blocks: List[Any]) -> List[Dict[str, float]]:
+        normalized = []
+        for block in blocks or []:
+            if hasattr(block, "model_dump"):
+                block = block.model_dump()
+            if not isinstance(block, dict):
+                raise ValueError("Each bid block must be an object")
+            if "quantity_mw" not in block or "price_eur_per_mwh" not in block:
+                raise ValueError("Block missing required fields (quantity_mw, price_eur_per_mwh)")
+            try:
+                quantity = float(block["quantity_mw"])
+                price = float(block["price_eur_per_mwh"])
+            except (TypeError, ValueError):
+                raise ValueError("Block quantity_mw and price_eur_per_mwh must be numbers")
+            if not math.isfinite(quantity) or not math.isfinite(price):
+                raise ValueError("Block quantity_mw and price_eur_per_mwh must be finite numbers")
+            normalized.append(
+                {"quantity_mw": quantity, "price_eur_per_mwh": price}
+            )
+        return normalized
+
+    def _validate_bid(
         self,
         player_id: int,
         generator_id: int,
         market_type: str,
         blocks: List[Dict[str, float]],
         delivery_hour: int,
-    ) -> Bid:
-        """
-        Submit a new bid or replace existing bid for the same generator/hour.
-
-        Args:
-            player_id: ID of player submitting bid
-            generator_id: ID of generator for this bid
-            market_type: Type of market ("day_ahead", "intraday")
-            blocks: List of price blocks [{"quantity_mw": X, "price_eur_per_mwh": Y}, ...]
-            delivery_hour: Delivery hour (1-24)
-
-        Returns:
-            Created Bid object
-
-        Raises:
-            ValueError: If bid validation fails
-        """
-        # Validate inputs
-        self._validate_bid(player_id, generator_id, blocks, delivery_hour)
-
-        # Check if player owns the generator
-        generator = self.db.query(Generator).filter(Generator.id == generator_id).first()
-        if not generator or generator.player_id != player_id:
-            raise ValueError("Player does not own this generator")
-
-        # Cancel any existing active bid for same generator/hour
-        existing_bid = self.db.query(Bid).filter(
-            Bid.player_id == player_id,
-            Bid.generator_id == generator_id,
-            Bid.delivery_end == delivery_hour,
-            Bid.market_type == market_type,
-            Bid.status == "active",
-        ).first()
-
-        if existing_bid:
-            existing_bid.status = "cancelled"
-            self.db.flush()
-
-        # Create new bid
-        bid = Bid(
-            game_id=generator.game_id,
-            player_id=player_id,
-            generator_id=generator_id,
-            market_type=market_type,
-            delivery_start=delivery_hour,
-            delivery_end=delivery_hour,
-            bid_blocks=json.dumps(blocks),
-            status="active",
-        )
-
-        self.db.add(bid)
-        self.db.commit()
-        self.db.refresh(bid)
-
-        return bid
-
-    def cancel_bid(self, player_id: int, bid_id: int) -> Bid:
-        """
-        Cancel an active bid.
-
-        Args:
-            player_id: ID of player cancelling bid
-            bid_id: ID of bid to cancel
-
-        Returns:
-            Cancelled Bid object
-
-        Raises:
-            ValueError: If bid not found, already cancelled, or doesn't belong to player
-        """
-        bid = self.db.query(Bid).filter(Bid.id == bid_id).first()
-
-        if not bid:
-            raise ValueError(f"Bid {bid_id} not found")
-
-        if bid.player_id != player_id:
-            raise ValueError("Player does not own this bid")
-
-        if bid.status != "active":
-            raise ValueError(f"Cannot cancel bid with status '{bid.status}'")
-
-        bid.status = "cancelled"
-        self.db.commit()
-        self.db.refresh(bid)
-
-        return bid
-
-    def modify_bid(
-        self,
-        player_id: int,
-        bid_id: int,
-        new_blocks: List[Dict[str, float]],
-    ) -> Bid:
-        """
-        Modify an existing bid by cancelling old and submitting new.
-
-        Args:
-            player_id: ID of player modifying bid
-            bid_id: ID of bid to modify
-            new_blocks: New bid blocks
-
-        Returns:
-            New Bid object
-
-        Raises:
-            ValueError: If validation fails or bid not found
-        """
-        # Get existing bid
-        existing_bid = self.db.query(Bid).filter(Bid.id == bid_id).first()
-
-        if not existing_bid or existing_bid.player_id != player_id:
-            raise ValueError("Bid not found or does not belong to player")
-
-        if existing_bid.status != "active":
-            raise ValueError(f"Cannot modify bid with status '{existing_bid.status}'")
-
-        # Cancel old bid and submit new one
-        self.cancel_bid(player_id, bid_id)
-
-        new_bid = self.submit_bid(
-            player_id=player_id,
-            generator_id=existing_bid.generator_id,
-            market_type=existing_bid.market_type,
-            blocks=new_blocks,
-            delivery_hour=existing_bid.delivery_hour,
-        )
-
-        return new_bid
-
-    def _validate_bid(
-        self,
-        player_id: int,
-        generator_id: int,
-        blocks: List[Dict[str, float]],
-        delivery_hour: int,
-    ) -> None:
-        """
-        Validate bid against business rules.
-
-        Args:
-            player_id: Player ID
-            generator_id: Generator ID
-            blocks: Bid blocks
-            delivery_hour: Delivery hour
-
-        Raises:
-            ValueError: If any validation fails
-        """
-        # Validate blocks exist
+    ) -> Generator:
+        """Validate bid against business rules and return the owned generator."""
         if not blocks or len(blocks) == 0:
             raise ValueError("Bid must contain at least one price block")
-
-        # Validate maximum blocks
         if len(blocks) > 10:
             raise ValueError("Bid exceeds maximum of 10 blocks per bid")
 
-        # Validate delivery hour
+        if market_type != "day_ahead":
+            raise ValueError(
+                f"Unsupported market_type '{market_type}'; only day_ahead is supported in this MVP"
+            )
+
         if not (1 <= delivery_hour <= 24):
             raise ValueError("Delivery hour must be between 1 and 24")
 
-        # Get generator to check capacity
         generator = self.db.query(Generator).filter(Generator.id == generator_id).first()
         if not generator:
             raise ValueError(f"Generator {generator_id} not found")
 
-        # Validate block size and prices
-        total_quantity = 0
-        previous_price = -1
+        player = self.db.query(Player).filter(Player.id == player_id).first()
+        if not player or generator.player_id != player_id:
+            raise ValueError("Player does not own this generator")
+        if generator.game_id != player.game_id:
+            raise ValueError("Generator does not belong to this game")
 
+        total_quantity = 0.0
+        previous_price = -1.0
         for i, block in enumerate(blocks):
-            # Check required fields
-            if "quantity_mw" not in block or "price_eur_per_mwh" not in block:
-                raise ValueError(f"Block {i} missing required fields (quantity_mw, price_eur_per_mwh)")
-
             quantity = block["quantity_mw"]
             price = block["price_eur_per_mwh"]
 
-            # Validate minimum block size
             if quantity < 1:
                 raise ValueError(f"Block {i}: Quantity must be at least 1 MW")
-
-            # Validate price range
             if price < 0:
                 raise ValueError(f"Block {i}: Price cannot be negative")
-
             if price > 500:
                 raise ValueError(f"Block {i}: Price {price} exceeds maximum of €500/MWh")
-
-            # Validate ascending price order
             if price < previous_price:
-                raise ValueError(f"Blocks must be in ascending price order (block {i} violates this)")
-
+                raise ValueError(
+                    f"Blocks must be in ascending price order (block {i} violates this)"
+                )
             previous_price = price
             total_quantity += quantity
 
-        # Validate total quantity does not exceed capacity
         if total_quantity > generator.capacity_mw:
             raise ValueError(
-                f"Total bid quantity {total_quantity} MW exceeds generator capacity {generator.capacity_mw} MW"
+                f"Total bid quantity {total_quantity} MW exceeds generator capacity "
+                f"{generator.capacity_mw} MW"
             )
+        return generator
