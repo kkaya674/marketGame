@@ -1,0 +1,43 @@
+name: Ensure container package is public
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows:
+      - Build and publish container image
+    types:
+      - completed
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  make-public:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set GHCR package visibility to public
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          # A short wait lets the package registry finish indexing the new package.
+          for attempt in 1 2 3 4 5; do
+            code=$(curl -sS -o /tmp/pkg.json -w '%{http_code}' -X PATCH \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/user/packages/container/marketgame" \
+              -d '{"visibility":"public"}')
+            echo "attempt=$attempt http=$code"
+            if [ "$code" = "200" ]; then
+              cat /tmp/pkg.json | head -c 400
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "Could not set visibility automatically:"
+          cat /tmp/pkg.json
+          exit 0
