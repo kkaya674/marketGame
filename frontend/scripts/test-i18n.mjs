@@ -78,6 +78,8 @@ eq(translateError('email: value is not a valid email address: An email address m
 eq(translateError('email: value is not a valid email address: The part after the @-sign is not valid. It should have a period.'), 'Geçerli bir e-posta adresi girin.');
 eq(translateError('unknown_field: String should have at most 5 characters'), 'unknown_field: en fazla 5 karakter olabilir.');
 eq(translateError('Not Found'), 'Bulunamadı.');
+eq(translateError('Internal server error'), 'Sunucuda beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.');
+eq(translateError('Not authenticated'), 'Bu işlem için oturum açmanız gerekiyor.');
 
 // deferred params (number / lowercased label) resolve in the active language at render time
 eq(
@@ -140,6 +142,8 @@ eq(translateError('company_name: Value error, company_name must not be empty'), 
 eq(translateError('max_turns: Input should be a valid integer, unable to parse string as an integer'), 'Number of turns must be an integer.');
 eq(translateError('email: value is not a valid email address: An email address must have an @-sign.'), 'Enter a valid email address.');
 eq(translateError('Not Found'), 'Not found.');
+eq(translateError('Internal server error'), 'An unexpected server error occurred. Please try again.');
+eq(translateError('Not authenticated'), 'You need to be signed in to do that.');
 eq(
   localizeMessage({ key: 'v.bid.priceAscending', params: { prev: { num: 45, digits: 2 } } }),
   'Price must be higher than the previous block (previous: 45.00 €/MWh).'
@@ -169,6 +173,80 @@ eq(
   'Fiyat önceki bloktan yüksek olmalı (önceki: 45,00 €/MWh).'
 );
 passed += 4;
+
+/* ---- toast dismissal cleans up its deferred message (numeric vs string key) ---- */
+class FakeClassList {
+  constructor() { this.set = new Set(); }
+  add(...names) { names.forEach((n) => this.set.add(n)); }
+  remove(...names) { names.forEach((n) => this.set.delete(n)); }
+  contains(name) { return this.set.has(name); }
+}
+class FakeElement {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.handlers = {};
+    this.classList = new FakeClassList();
+    this.textContent = '';
+    this.innerHTML = '';
+  }
+  get className() { return Array.from(this.classList.set).join(' '); }
+  set className(value) { this.classList.set = new Set(String(value).split(/\s+/).filter(Boolean)); }
+  get firstElementChild() { return this.children[0] || null; }
+  setAttribute(name, value) { this.attrs.set(name, String(value)); }
+  getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  append(...nodes) { nodes.forEach((n) => this.appendChild(n)); }
+  remove() {
+    if (this.parentNode) {
+      const i = this.parentNode.children.indexOf(this);
+      if (i >= 0) this.parentNode.children.splice(i, 1);
+      this.parentNode = null;
+    }
+  }
+  addEventListener(type, fn) { (this.handlers[type] || (this.handlers[type] = [])).push(fn); }
+  click() { for (const fn of this.handlers.click || []) fn({ preventDefault() {}, stopPropagation() {} }); }
+  querySelector(selector) {
+    const attr = /^\[data-toast-id="([^"]*)"\]$/.exec(selector);
+    if (attr) return this.children.find((c) => c.getAttribute('data-toast-id') === attr[1]) || null;
+    const cls = /^\.([\w-]+)$/.exec(selector);
+    if (cls) {
+      for (const c of this.children) {
+        if (c.classList.contains(cls[1])) return c;
+        const nested = c.querySelector(selector);
+        if (nested) return nested;
+      }
+    }
+    return null;
+  }
+}
+const region = new FakeElement('div');
+globalThis.window = { matchMedia: () => ({ matches: true }) };
+globalThis.document = {
+  getElementById: (id) => (id === 'toast-region' ? region : null),
+  createElement: (tag) => new FakeElement(tag),
+};
+const ui = await import(`${staticDir}ui.js`);
+const mapOps = [];
+const origSet = Map.prototype.set;
+const origDelete = Map.prototype.delete;
+Map.prototype.set = function (key, value) { mapOps.push(['set', String(key), false]); return origSet.call(this, key, value); };
+Map.prototype.delete = function (key) {
+  const existed = this.has(key);
+  mapOps.push(['delete', String(key), existed]);
+  return origDelete.call(this, key);
+};
+const toastId = ui.toast({ key: 'toast.loggedOut' }, 'success');
+eq(region.children.length, 1, 'toast added to region');
+eq(region.firstElementChild.querySelector('.toast-message').textContent, 'Çıkış yapıldı. Görüşmek üzere.', 'toast text resolved in TR');
+region.firstElementChild.querySelector('.toast-close').click();
+await new Promise((resolve) => setTimeout(resolve, 20));
+Map.prototype.set = origSet;
+Map.prototype.delete = origDelete;
+eq(region.children.length, 0, 'dismissed toast node removed');
+eq(mapOps.some(([op, key, existed]) => op === 'delete' && key === String(toastId) && existed), true, 'dismiss deletes toastMessages/toastTimers with the string key');
 
 // dictionary shape
 assert.equal(Object.keys(DICTS.tr).length, Object.keys(DICTS.en).length);

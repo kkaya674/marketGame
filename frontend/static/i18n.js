@@ -701,6 +701,7 @@ const TR = {
   'be.err.gameNameRequired': 'Oyun adı gerekli.',
   'be.err.invalidJson': 'İstek gövdesi geçersiz.',
   'be.err.notFound': 'Bulunamadı.',
+  'be.err.notAuthenticated': 'Bu işlem için oturum açmanız gerekiyor.',
   /* parameterised */
   'be.err.insufficientRoles': 'Bu işlem için yetkiniz yok. Gerekli roller: {roles}.',
   'be.err.roleSelfRegisterAllowed': "'{role}' rolü kendi kendine kayıt için uygun değil. İzin verilen roller: {roles}.",
@@ -1431,6 +1432,7 @@ const EN = {
   'be.err.gameNameRequired': 'Game name is required.',
   'be.err.invalidJson': 'Invalid request body.',
   'be.err.notFound': 'Not found.',
+  'be.err.notAuthenticated': 'You need to be signed in to do that.',
   /* parameterised */
   'be.err.insufficientRoles': 'Insufficient permissions. Required roles: {roles}.',
   'be.err.roleSelfRegisterAllowed': "Role '{role}' is not allowed for self-registration. Allowed roles: {roles}.",
@@ -1664,6 +1666,8 @@ const EXACT_ERRORS = {
   'Invalid JSON body': 'be.err.invalidJson',
   'Not found': 'be.err.notFound',
   'Not Found': 'be.err.notFound',
+  'Not authenticated': 'be.err.notAuthenticated',
+  'Internal server error': 'error.http.500',
 };
 
 /**
