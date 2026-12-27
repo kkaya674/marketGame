@@ -53,18 +53,21 @@ function removeToastNode(node) {
 }
 
 function dismissToast(id) {
+  // Callers pass the numeric id returned by toast(); map keys and the DOM
+  // attribute use the string form, so normalise once here.
+  const key = String(id);
   const region = document.getElementById('toast-region');
   if (!region) return;
-  const node = region.querySelector(`[data-toast-id="${id}"]`);
+  const node = region.querySelector(`[data-toast-id="${key}"]`);
   if (!node) return;
-  if (toastTimers.has(id)) {
-    clearTimeout(toastTimers.get(id));
-    toastTimers.delete(id);
+  if (toastTimers.has(key)) {
+    clearTimeout(toastTimers.get(key));
+    toastTimers.delete(key);
   }
   node.classList.add('is-leaving');
   setTimeout(() => {
     node.remove();
-    toastMessages.delete(id);
+    toastMessages.delete(key);
   }, prefersReducedMotion() ? 0 : 180);
 }
 
