@@ -21,6 +21,7 @@ import {
 import { authView, lobbyView, gameView } from './static/views.js';
 import {
   toast,
+  retranslateToasts,
   openHelp,
   openConfirm,
   closeModal,
@@ -40,13 +41,12 @@ import {
   REGISTER_ROLE_VALUES,
   JOIN_ROLE_VALUES,
   genStatusTone,
-  genStatusLabel,
+  genStatusKey,
   eventTypeLabel,
 } from './static/format.js';
 import {
   t,
   getLang,
-  getLocale,
   setLang,
   initLang,
   translateEventDescription,
@@ -154,7 +154,7 @@ function expireSession() {
   invalidateInFlight();
   currentRouteKey = '';
   state.redirectAfterAuth = returnHash;
-  toast(t('toast.sessionExpired'), 'error');
+  toast({ key: 'toast.sessionExpired' }, 'error');
   navigate('/login', { replace: true });
 }
 
@@ -167,7 +167,7 @@ function doLogout() {
   clearSessionState();
   state.redirectAfterAuth = null;
   currentRouteKey = '';
-  toast(t('toast.loggedOut'), 'info');
+  toast({ key: 'toast.loggedOut' }, 'info');
   navigate('/login', { replace: true });
 }
 
@@ -466,6 +466,8 @@ function switchLanguage(lang) {
   setLang(lang);
   applyChrome();
   renderApp();
+  // Toasts live outside #app, so refresh their text explicitly.
+  retranslateToasts();
 }
 
 function renderApp() {
@@ -525,7 +527,7 @@ function validateRegisterForm(f) {
   else if (email.length > 120 || !EMAIL_RE.test(email)) errors.email = { key: 'v.register.emailInvalid' };
   if (!f.password) errors.password = { key: 'v.register.passwordRequired' };
   else if (f.password.length < 6) errors.password = { key: 'v.register.passwordMin' };
-  else if (f.password.length > 128) errors.password = { key: 'v.register.passwordMax' };
+  else if (f.password.length > 72) errors.password = { key: 'v.register.passwordMax' };
   if (!REGISTER_ROLE_VALUES.includes(f.role)) errors.role = { key: 'v.roleInvalid' };
   return errors;
 }
@@ -563,7 +565,7 @@ function finishAuth(res, toastKey) {
   let target = state.redirectAfterAuth || '#/lobby';
   if (!/^#\/(lobby|game\/\d+)$/.test(target)) target = '#/lobby';
   state.redirectAfterAuth = null;
-  toast(t(toastKey, { username: user.username || t('nav.userDefault') }), 'success');
+  toast({ key: toastKey, params: { username: user.username || { key: 'nav.userDefault' } } }, 'success');
   currentRouteKey = '';
   navigateHash(target, { replace: true });
 }
@@ -697,7 +699,7 @@ async function submitCreateGame() {
     f.max_turns = '24';
     f.errors = {};
     f.serverError = '';
-    toast(t('toast.gameCreated', { name: game.name || name }), 'success');
+    toast({ key: 'toast.gameCreated', params: { name: game.name || name } }, 'success');
     navigate(`/game/${game.id}`);
   } catch (err) {
     f.pending = false;
@@ -891,7 +893,9 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
     if (bf.editingBidId !== null && !g.bids.some((x) => Number(x.id) === Number(bf.editingBidId))) {
       // The bid being edited was filled, replaced or cancelled elsewhere.
       bf.editingBidId = null;
-      bf.editingLabel = '';
+      bf.editingHour = null;
+      bf.editingGenName = '';
+      bf.editingGenDefault = false;
       bf.attempted = false;
       bf.errors = makeBidErrors(bf.blocks.length);
     }
@@ -1014,7 +1018,7 @@ async function submitJoinGame() {
   try {
     const player = await api.joinGame(d.id, { company_name: company, role: f.role });
     state.joinForm = null;
-    toast(t('toast.joined', { company: player && player.company_name ? player.company_name : company }), 'success');
+    toast({ key: 'toast.joined', params: { company: player && player.company_name ? player.company_name : company } }, 'success');
     startPolling();
     if (stillOnGame(d.id)) await loadGame(d.id, { silent: true });
   } catch (err) {
@@ -1055,7 +1059,7 @@ function confirmStartGame() {
         closeModal(true);
         resetBidForm(state.bidForm, { keepContext: true });
         const aiAdded = res && Number(res.ai_players_added) > 0 ? Number(res.ai_players_added) : 0;
-        toast(aiAdded > 0 ? t('toast.startAi', { count: aiAdded }) : t('toast.startNoAi'), 'success');
+        toast(aiAdded > 0 ? { key: 'toast.startAi', params: { count: aiAdded } } : { key: 'toast.startNoAi' }, 'success');
         if (stillOnGame(g.id)) await loadGame(g.id, { silent: true });
       } catch (err) {
         if (isAuthError(err)) return;
@@ -1092,25 +1096,31 @@ function confirmAdvanceTurn() {
         closeModal(true);
         resetBidForm(state.bidForm, { keepContext: true });
         const processed = res && res.processed_turn !== undefined ? res.processed_turn : turn;
-        const parts = [t('toast.turnProcessed', { turn: processed })];
-        if (res && Number.isFinite(Number(res.market_results_count))) {
-          parts.push(t('toast.resultsCount', { count: Number(res.market_results_count) }));
-        }
-        if (res && Array.isArray(res.events) && res.events.length) {
-          parts.push(t('toast.eventsCount', { count: res.events.length }));
-        }
-        const finalStatus = res && res.status ? res.status : (isLast ? 'completed' : 'in_progress');
-        const tail = finalStatus === 'completed'
-          ? t('toast.gameCompletedTail')
-          : t('toast.nextTurnTail', { turn: res && res.turn !== undefined ? res.turn : turn + 1 });
-        toast(`${parts.join(' · ')}. ${tail}`, 'success');
+        // Composite summaries are built from several dictionary pieces; evaluate the
+        // closures at render time so a language switch refreshes their wording too.
+        toast(() => {
+          const parts = [t('toast.turnProcessed', { turn: processed })];
+          if (res && Number.isFinite(Number(res.market_results_count))) {
+            parts.push(t('toast.resultsCount', { count: Number(res.market_results_count) }));
+          }
+          if (res && Array.isArray(res.events) && res.events.length) {
+            parts.push(t('toast.eventsCount', { count: res.events.length }));
+          }
+          const finalStatus = res && res.status ? res.status : (isLast ? 'completed' : 'in_progress');
+          const tail = finalStatus === 'completed'
+            ? t('toast.gameCompletedTail')
+            : t('toast.nextTurnTail', { turn: res && res.turn !== undefined ? res.turn : turn + 1 });
+          return `${parts.join(' · ')}. ${tail}`;
+        }, 'success');
         const evs = res && Array.isArray(res.events) ? res.events : [];
         if (evs.length) {
           const first = evs[0] || {};
-          const description = first.description
-            ? translateEventDescription(first.description, first.event_type)
-            : (first.event_type ? eventTypeLabel(first.event_type) : '');
-          toast(t('toast.turnEvent', { turn: processed, description: description || t('toast.turnEventFallback') }), 'info');
+          toast(() => {
+            const description = first.description
+              ? translateEventDescription(first.description, first.event_type)
+              : (first.event_type ? eventTypeLabel(first.event_type) : '');
+            return t('toast.turnEvent', { turn: processed, description: description || t('toast.turnEventFallback') });
+          }, 'info');
         }
         if (stillOnGame(g.id)) await loadGame(g.id, { silent: true });
       } catch (err) {
@@ -1145,9 +1155,10 @@ function validateBidForm() {
   if (!gen) {
     errors.generator = { key: 'v.bid.generatorInvalid' };
   } else if (genStatusTone(gen.status) !== 'online') {
+    // Deferred status label: resolved (and lowercased) at render time in the active language.
     errors.generator = {
       key: 'v.bid.generatorOffline',
-      params: { status: genStatusLabel(gen.status).toLocaleLowerCase(getLocale()) },
+      params: { status: { key: genStatusKey(gen.status), lower: true } },
     };
   }
 
@@ -1182,7 +1193,7 @@ function validateBidForm() {
       e.price_eur_per_mwh = { key: 'v.bid.priceRange' };
       anyBad = true;
     } else if (prevPrice !== null && price <= prevPrice) {
-      e.price_eur_per_mwh = { key: 'v.bid.priceAscending', params: { prev: formatNumber(prevPrice, 2) } };
+      e.price_eur_per_mwh = { key: 'v.bid.priceAscending', params: { prev: { num: prevPrice, digits: 2 } } };
       anyBad = true;
     }
     if (price !== null) prevPrice = price;
@@ -1194,7 +1205,7 @@ function validateBidForm() {
   if (gen && cap !== null && total > cap + 1e-9) {
     errors.form = {
       key: 'v.bid.totalOverCapacity',
-      params: { total: formatNumber(total, 1), cap: formatNumber(cap, 0) },
+      params: { total: { num: total, digits: 1 }, cap: { num: cap, digits: 0 } },
     };
   }
 
@@ -1236,7 +1247,7 @@ async function submitBid() {
   const bf = state.bidForm;
   if (!d || bf.pending) return;
   if (d.status !== 'in_progress') {
-    toast(d.status === 'completed' ? t('toast.bidLockedDone') : t('toast.bidLockedSetup'), 'warn');
+    toast(d.status === 'completed' ? { key: 'toast.bidLockedDone' } : { key: 'toast.bidLockedSetup' }, 'warn');
     return;
   }
   if (!g.joined) return;
@@ -1256,10 +1267,13 @@ async function submitBid() {
     const saved = wasEditing ? await api.patchBid(editingId, payload) : await api.submitBid(payload);
     const hour = saved && saved.delivery_hour !== undefined ? saved.delivery_hour : payload.delivery_hour;
     const genObj = (state.game.generators || []).find((x) => Number(x.id) === payload.generator_id);
-    const genName = (saved && saved.generator_name) || (genObj && genObj.name) || t('gen.defaultName');
+    const genName = (saved && saved.generator_name) || (genObj && genObj.name) || '';
     bf.pending = false;
     resetBidForm(bf, { keepContext: true });
-    toast(t(wasEditing ? 'toast.bidUpdated' : 'toast.bidSaved', { hour: hourLabel(hour), gen: genName }), 'success');
+    toast(
+      () => t(wasEditing ? 'toast.bidUpdated' : 'toast.bidSaved', { hour: hourLabel(hour), gen: genName || t('gen.defaultName') }),
+      'success'
+    );
     if (stillOnGame(g.id)) await loadGame(g.id, { silent: true });
   } catch (err) {
     bf.pending = false;
@@ -1293,7 +1307,7 @@ function onBidHour(hour) {
 function onBidAddBlock() {
   const bf = state.bidForm;
   if (bf.blocks.length >= MAX_BID_BLOCKS) {
-    toast(t('toast.maxBlocks', { max: MAX_BID_BLOCKS }), 'warn');
+    toast({ key: 'toast.maxBlocks', params: { max: MAX_BID_BLOCKS } }, 'warn');
     return;
   }
   bf.blocks.push({ quantity_mw: '', price_eur_per_mwh: '' });
@@ -1325,18 +1339,21 @@ function onBidEdit(bidId) {
   const g = state.game;
   const bf = state.bidForm;
   if (!g.data || g.data.status !== 'in_progress') {
-    toast(t('toast.bidEditOnlyInProgress'), 'warn');
+    toast({ key: 'toast.bidEditOnlyInProgress' }, 'warn');
     return;
   }
   const bid = (g.bids || []).find((b) => Number(b.id) === Number(bidId));
   if (!bid) {
-    toast(t('toast.bidNotFound'), 'error');
+    toast({ key: 'toast.bidNotFound' }, 'error');
     return;
   }
-  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || t('gen.defaultName');
+  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || '';
   const blocks = Array.isArray(bid.blocks) && bid.blocks.length ? bid.blocks.slice(0, MAX_BID_BLOCKS) : [{ quantity_mw: '', price_eur_per_mwh: '' }];
   bf.editingBidId = bid.id;
-  bf.editingLabel = `${hourLabel(bid.delivery_hour)} · ${genName}`;
+  // Keep raw values; the banner formats hour + fallback name at render time so it follows language switches.
+  bf.editingHour = num(bid.delivery_hour);
+  bf.editingGenName = genName;
+  bf.editingGenDefault = !genName;
   bf.generatorId = bid.generator_id;
   bf.deliveryHour = num(bid.delivery_hour) ?? 1;
   bf.blocks = blocks.map((b) => ({
@@ -1371,10 +1388,10 @@ function confirmCancelBid(bidId) {
   if (!d || d.status !== 'in_progress') return;
   const bid = (g.bids || []).find((b) => Number(b.id) === Number(bidId));
   if (!bid) {
-    toast(t('toast.bidNotFound'), 'error');
+    toast({ key: 'toast.bidNotFound' }, 'error');
     return;
   }
-  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || t('gen.defaultName');
+  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || '';
   const blocks = Array.isArray(bid.blocks) ? bid.blocks : [];
   const total = blocks.reduce((s, b) => s + (num(b && b.quantity_mw) ?? 0), 0);
   openConfirm({
@@ -1383,7 +1400,7 @@ function confirmCancelBid(bidId) {
     iconName: 'trash',
     confirmLabel: t('confirm.cancelBid.confirm'),
     cancelLabel: t('common.cancel'),
-    bodyHtml: `<p><strong>${esc(hourLabel(bid.delivery_hour))} · ${esc(genName)}</strong> ${esc(t('confirm.cancelBid.body'))}</p>
+    bodyHtml: `<p><strong>${esc(hourLabel(bid.delivery_hour))} · ${esc(genName || t('gen.defaultName'))}</strong> ${esc(t('confirm.cancelBid.body'))}</p>
       <ul class="confirm-list">
         <li>${esc(t('confirm.cancelBid.total'))} <strong class="mono">${esc(formatNumber(total, 0))} MW</strong></li>
         <li>${esc(t('confirm.cancelBid.blocks'))} <strong class="mono">${esc(String(blocks.length))}</strong></li>
@@ -1396,7 +1413,10 @@ function confirmCancelBid(bidId) {
         closeModal(true);
         const bf = state.bidForm;
         if (bf.editingBidId !== null && Number(bf.editingBidId) === Number(bid.id)) resetBidForm(bf, { keepContext: true });
-        toast(t('toast.bidCancelled', { hour: hourLabel(bid.delivery_hour), gen: genName }), 'success');
+        toast(
+          () => t('toast.bidCancelled', { hour: hourLabel(bid.delivery_hour), gen: genName || t('gen.defaultName') }),
+          'success'
+        );
         if (stillOnGame(g.id)) await loadGame(g.id, { silent: true });
       } catch (err) {
         if (isAuthError(err)) return;

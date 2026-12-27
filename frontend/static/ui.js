@@ -20,7 +20,26 @@ const MAX_TOASTS = 4;
 const TOAST_ICONS = { success: 'check', error: 'alert', warn: 'alert', info: 'info' };
 const TOAST_DURATIONS = { success: 4500, info: 5000, warn: 6500, error: 8000 };
 const toastTimers = new Map();
+/** Live toast messages keyed by toast id, kept so a language switch can re-render them. */
+const toastMessages = new Map();
 let toastSeq = 0;
+
+/**
+ * Resolve a toast message for the active language.
+ * Accepts the same deferred forms as localizeMessage() — `{ key, params }`, `{ raw }` —
+ * plus a function `() => string` for composite messages that need several dictionary
+ * pieces (e.g. "Turn 3 processed · 24 hourly results. Next up: Turn 4.").
+ */
+function resolveToastText(message) {
+  if (typeof message === 'function') {
+    try {
+      return localizeMessage(message());
+    } catch (_err) {
+      return '';
+    }
+  }
+  return localizeMessage(message);
+}
 
 function removeToastNode(node) {
   if (!node || !node.parentNode) return;
@@ -29,6 +48,7 @@ function removeToastNode(node) {
     clearTimeout(toastTimers.get(id));
     toastTimers.delete(id);
   }
+  if (id) toastMessages.delete(id);
   node.remove();
 }
 
@@ -42,17 +62,40 @@ function dismissToast(id) {
     toastTimers.delete(id);
   }
   node.classList.add('is-leaving');
-  setTimeout(() => node.remove(), prefersReducedMotion() ? 0 : 180);
+  setTimeout(() => {
+    node.remove();
+    toastMessages.delete(id);
+  }, prefersReducedMotion() ? 0 : 180);
 }
 
 /**
- * Show a transient notification. Message is inserted with textContent (never as HTML).
- * @param {string} message
+ * Re-render the text of every visible toast in the active language. Called from
+ * switchLanguage() because the toast region lives outside #app.
+ */
+export function retranslateToasts() {
+  const region = document.getElementById('toast-region');
+  if (!region) return;
+  for (const el of Array.from(region.children)) {
+    const id = el.getAttribute('data-toast-id');
+    if (!id || !toastMessages.has(id)) continue;
+    const msg = el.querySelector('.toast-message');
+    if (msg) msg.textContent = resolveToastText(toastMessages.get(id));
+    const closeBtn = el.querySelector('.toast-close');
+    if (closeBtn) closeBtn.setAttribute('aria-label', t('toast.dismissAria'));
+  }
+}
+
+/**
+ * Show a transient notification. Message is rendered with textContent (never as HTML)
+ * and re-resolved whenever the UI language changes while the toast is still visible.
+ * @param {string | {key: string, params?: object} | {raw: string} | (() => string)} message
  * @param {'success'|'error'|'warn'|'info'} [tone]
  */
 export function toast(message, tone = 'info') {
   const region = document.getElementById('toast-region');
   if (!region || !message) return null;
+  const text = resolveToastText(message);
+  if (!text) return null;
   const toneKey = TOAST_ICONS[tone] ? tone : 'info';
 
   // Keep the region short: drop the oldest toast when at capacity.
@@ -72,7 +115,7 @@ export function toast(message, tone = 'info') {
 
   const msg = document.createElement('p');
   msg.className = 'toast-message';
-  msg.textContent = String(message);
+  msg.textContent = text;
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
@@ -84,6 +127,7 @@ export function toast(message, tone = 'info') {
   el.append(iconEl, msg, closeBtn);
   region.appendChild(el);
 
+  toastMessages.set(String(id), message);
   const timer = setTimeout(() => dismissToast(id), TOAST_DURATIONS[toneKey]);
   toastTimers.set(String(id), timer);
   return id;

@@ -527,7 +527,7 @@ const TR = {
   'v.register.emailInvalid': 'Geçerli bir e-posta adresi girin.',
   'v.register.passwordRequired': 'Şifre gerekli.',
   'v.register.passwordMin': 'Şifre en az 6 karakter olmalı.',
-  'v.register.passwordMax': 'Şifre en fazla 128 karakter olabilir.',
+  'v.register.passwordMax': 'Şifre en fazla 72 karakter olabilir.',
   'v.roleInvalid': 'Geçerli bir rol seçin.',
   'v.create.nameRequired': 'Oyun adı gerekli.',
   'v.create.nameMin': 'Oyun adı en az 2 karakter olmalı.',
@@ -719,6 +719,28 @@ const TR = {
   'be.err.bidNotFoundId': 'Teklif bulunamadı (#{id}).',
   'be.err.cannotAdvanceStatus': 'Oyun durumu {status} olduğu için tur ilerletilemez.',
   'be.err.noBidsForHour': 'Saat {hour} için aktif teklif yok.',
+  'be.err.noForecastDemand': 'Oyun {game}, tur {turn}, saat {hour} için talep tahmini bulunamadı.',
+  'be.err.emailInvalid': 'Geçerli bir e-posta adresi girin.',
+  'be.err.fieldStringMax': '{field}: en fazla {max} karakter olabilir.',
+  'be.err.fieldStringMin': '{field}: en az {min} karakter olmalı.',
+  'be.err.fieldStringMaxOne': '{field}: en fazla 1 karakter olabilir.',
+  'be.err.fieldStringMinOne': '{field}: en az 1 karakter olmalı.',
+  'be.err.fieldRequired': '{field} gerekli.',
+  'be.err.fieldInvalidInteger': '{field} bir tam sayı olmalı.',
+
+  /* ---- backend validation field labels (Pydantic 422 details) -------- */
+  'be.field.username': 'Kullanıcı adı',
+  'be.field.email': 'E-posta',
+  'be.field.password': 'Şifre',
+  'be.field.role': 'Rol',
+  'be.field.name': 'Oyun adı',
+  'be.field.company_name': 'Şirket adı',
+  'be.field.max_turns': 'Tur sayısı',
+  'be.field.game_id': 'Oyun',
+  'be.field.generator_id': 'Santral',
+  'be.field.delivery_hour': 'Teslim saati',
+  'be.field.market_type': 'Piyasa türü',
+  'be.field.blocks': 'Bloklar',
 
   /* ---- backend event descriptions (known server patterns) ------------ */
   'be.event.demandVolatility': 'Talep oynaklığı tespit edildi: en yüksek sapma ±%{pct}',
@@ -1235,7 +1257,7 @@ const EN = {
   'v.register.emailInvalid': 'Enter a valid email address.',
   'v.register.passwordRequired': 'Password is required.',
   'v.register.passwordMin': 'Password must be at least 6 characters.',
-  'v.register.passwordMax': 'Password can be at most 128 characters.',
+  'v.register.passwordMax': 'Password can be at most 72 characters.',
   'v.roleInvalid': 'Choose a valid role.',
   'v.create.nameRequired': 'Game name is required.',
   'v.create.nameMin': 'Game name must be at least 2 characters.',
@@ -1427,6 +1449,28 @@ const EN = {
   'be.err.bidNotFoundId': 'Bid #{id} not found.',
   'be.err.cannotAdvanceStatus': 'Game status is {status}, so the turn cannot be advanced.',
   'be.err.noBidsForHour': 'No active bids for hour {hour}.',
+  'be.err.noForecastDemand': 'No forecast demand found for game {game}, turn {turn}, hour {hour}.',
+  'be.err.emailInvalid': 'Enter a valid email address.',
+  'be.err.fieldStringMax': '{field}: must be at most {max} characters.',
+  'be.err.fieldStringMin': '{field}: must be at least {min} characters.',
+  'be.err.fieldStringMaxOne': '{field}: must be at most 1 character.',
+  'be.err.fieldStringMinOne': '{field}: must be at least 1 character.',
+  'be.err.fieldRequired': '{field} is required.',
+  'be.err.fieldInvalidInteger': '{field} must be an integer.',
+
+  /* ---- backend validation field labels (Pydantic 422 details) -------- */
+  'be.field.username': 'Username',
+  'be.field.email': 'Email',
+  'be.field.password': 'Password',
+  'be.field.role': 'Role',
+  'be.field.name': 'Game name',
+  'be.field.company_name': 'Company name',
+  'be.field.max_turns': 'Number of turns',
+  'be.field.game_id': 'Game',
+  'be.field.generator_id': 'Generator',
+  'be.field.delivery_hour': 'Delivery hour',
+  'be.field.market_type': 'Market type',
+  'be.field.blocks': 'Blocks',
 
   /* ---- backend event descriptions (known server patterns) ------------ */
   'be.event.demandVolatility': 'Demand volatility detected: max ±{pct}%',
@@ -1546,6 +1590,18 @@ function serverNumber(raw, maxDigits = 2) {
   }
 }
 
+/** Locale-formatted number with fixed fraction digits (deferred `{ num, digits }` params). */
+function fixedNumber(raw, digits = 0) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return String(raw);
+  const d = Number.isInteger(digits) && digits >= 0 && digits <= 20 ? digits : 0;
+  try {
+    return new Intl.NumberFormat(getLocale(), { minimumFractionDigits: d, maximumFractionDigits: d }).format(n);
+  } catch (_err) {
+    return String(raw);
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Backend error detail translation                                    */
 /* ------------------------------------------------------------------ */
@@ -1607,10 +1663,33 @@ const EXACT_ERRORS = {
   'Game name is required': 'be.err.gameNameRequired',
   'Invalid JSON body': 'be.err.invalidJson',
   'Not found': 'be.err.notFound',
+  'Not Found': 'be.err.notFound',
 };
+
+/**
+ * Deferred dictionary reference for a backend field name in FastAPI/Pydantic
+ * validation details. Known fields map to a translated label; unknown fields
+ * keep their raw name so the message is still readable.
+ */
+function fieldRef(name) {
+  const raw = String(name ?? '');
+  const key = `be.field.${raw.toLowerCase()}`;
+  return hasKey(key, DEFAULT_LANG) ? { key } : raw;
+}
 
 /** Parameterised backend `detail` strings (TES-3 / FastAPI error shapes). */
 const ERROR_RULES = [
+  // FastAPI/Pydantic 422 details, formatted by main.py as "<field>: <message>".
+  { re: /^(?:[\w.]+): value is not a valid email address(?::.*)?$/i, key: 'be.err.emailInvalid' },
+  { re: /^([\w.]+): String should have at most 1 character$/i, key: 'be.err.fieldStringMaxOne', params: (m) => ({ field: fieldRef(m[1]) }) },
+  { re: /^([\w.]+): String should have at least 1 character$/i, key: 'be.err.fieldStringMinOne', params: (m) => ({ field: fieldRef(m[1]) }) },
+  { re: /^([\w.]+): String should have at most (\d+) characters$/i, key: 'be.err.fieldStringMax', params: (m) => ({ field: fieldRef(m[1]), max: m[2] }) },
+  { re: /^([\w.]+): String should have at least (\d+) characters$/i, key: 'be.err.fieldStringMin', params: (m) => ({ field: fieldRef(m[1]), min: m[2] }) },
+  { re: /^([\w.]+): Field required$/i, key: 'be.err.fieldRequired', params: (m) => ({ field: fieldRef(m[1]) }) },
+  { re: /^([\w.]+): Value error, [\w ]+ must not be empty$/i, key: 'be.err.fieldRequired', params: (m) => ({ field: fieldRef(m[1]) }) },
+  { re: /^([\w.]+): (?:Value error, .+ must be an integer|Input should be a valid integer(?:,.*)?)$/i, key: 'be.err.fieldInvalidInteger', params: (m) => ({ field: fieldRef(m[1]) }) },
+  // Demand service (surfaces as a 400 from advance_turn).
+  { re: /^No forecast demand found for game=(\d+), turn=(\d+), hour=(\d+)$/i, key: 'be.err.noForecastDemand', params: (m) => ({ game: m[1], turn: m[2], hour: m[3] }) },
   { re: /^Insufficient permissions\. Required roles:\s*(.+)$/i, key: 'be.err.insufficientRoles', params: (m) => ({ roles: m[1] }) },
   { re: /^Role '([^']+)' is not allowed for self-registration\. Allowed roles:\s*(.+)$/i, key: 'be.err.roleSelfRegisterAllowed', params: (m) => ({ role: m[1], roles: m[2] }) },
   { re: /^Invalid player role '([^']+)'\. Allowed roles:\s*(.+)$/i, key: 'be.err.invalidPlayerRoleAllowed', params: (m) => ({ role: m[1], roles: m[2] }) },
@@ -1701,15 +1780,24 @@ export function translateEventDescription(description, eventType) {
  * Resolve a message stored in state at RENDER time so switching language
  * re-translates validation errors and known backend errors instantly.
  * Accepts:
- *   - { key, params }  → a deferred dictionary message (client-side validation)
- *   - string           → raw backend detail (translated if known, else verbatim)
- *                        or an already localized message (returned as-is)
- *   - anything else    → ''
+ *   - { key, params, lower? } → a deferred dictionary message (client-side validation);
+ *                               `lower: true` lowercases the resolved label for mid-sentence use
+ *   - { num, digits? }        → a deferred locale-formatted number with fixed fraction digits
+ *   - string                  → raw backend detail (translated if known, else verbatim)
+ *                               or an already localized message (returned as-is)
+ *   - anything else           → ''
+ * Deferred objects nest: `t('outer', { x: { key: 'inner' } })` resolves inner in the active language.
  */
 export function localizeMessage(value) {
   if (value === null || value === undefined) return '';
   if (typeof value === 'object') {
-    if (typeof value.key === 'string') return t(value.key, value.params || undefined);
+    if (typeof value.num === 'number' && Number.isFinite(value.num)) {
+      return fixedNumber(value.num, value.digits);
+    }
+    if (typeof value.key === 'string') {
+      const text = t(value.key, value.params || undefined);
+      return value.lower ? text.toLocaleLowerCase(getLocale()) : text;
+    }
     if (typeof value.raw === 'string') return translateError(value.raw);
     return '';
   }

@@ -64,6 +64,37 @@ eq(translateError('Some totally unknown backend message — ğüşıöç'), 'Som
 eq(translateError(''), '', 'empty detail');
 eq(translateError(null), '', 'null detail');
 
+// review-round coverage: demand service + Pydantic 422 validation details (TR)
+eq(translateError('No forecast demand found for game=7, turn=3, hour=14'), 'Oyun 7, tur 3, saat 14 için talep tahmini bulunamadı.');
+eq(translateError('password: String should have at most 72 characters'), 'Şifre: en fazla 72 karakter olabilir.');
+eq(translateError('company_name: String should have at most 100 characters'), 'Şirket adı: en fazla 100 karakter olabilir.');
+eq(translateError('password: String should have at least 1 character'), 'Şifre: en az 1 karakter olmalı.');
+eq(translateError('name: Field required'), 'Oyun adı gerekli.');
+eq(translateError('name: Value error, Game name must not be empty'), 'Oyun adı gerekli.');
+eq(translateError('company_name: Value error, company_name must not be empty'), 'Şirket adı gerekli.');
+eq(translateError('max_turns: Input should be a valid integer, unable to parse string as an integer'), 'Tur sayısı bir tam sayı olmalı.');
+eq(translateError('max_turns: Value error, max_turns must be an integer'), 'Tur sayısı bir tam sayı olmalı.');
+eq(translateError('email: value is not a valid email address: An email address must have an @-sign.'), 'Geçerli bir e-posta adresi girin.');
+eq(translateError('email: value is not a valid email address: The part after the @-sign is not valid. It should have a period.'), 'Geçerli bir e-posta adresi girin.');
+eq(translateError('unknown_field: String should have at most 5 characters'), 'unknown_field: en fazla 5 karakter olabilir.');
+eq(translateError('Not Found'), 'Bulunamadı.');
+
+// deferred params (number / lowercased label) resolve in the active language at render time
+eq(
+  localizeMessage({ key: 'v.bid.priceAscending', params: { prev: { num: 45, digits: 2 } } }),
+  'Fiyat önceki bloktan yüksek olmalı (önceki: 45,00 €/MWh).'
+);
+eq(
+  localizeMessage({ key: 'v.bid.totalOverCapacity', params: { total: { num: 310.5, digits: 1 }, cap: { num: 300, digits: 0 } } }),
+  'Toplam miktar (310,5 MW) santral kapasitesini (300 MW) aşıyor.'
+);
+eq(
+  localizeMessage({ key: 'v.bid.generatorOffline', params: { status: { key: fmt.genStatusKey('offline'), lower: true } } }),
+  'Seçilen santral çevrimiçi değil (çevrimdışı); teklif verilemez.'
+);
+eq(fmt.genStatusKey('in_maintenance'), 'genstatus.maintenance', 'genStatusKey maintenance');
+eq(fmt.genStatusKey('online'), 'genstatus.online', 'genStatusKey online');
+
 // backend event description patterns (TR)
 eq(translateEventDescription('Demand volatility detected: max ±15.2%', 'demand_volatility'), 'Talep oynaklığı tespit edildi: en yüksek sapma ±%15,2');
 eq(translateEventDescription('Generator Gas CCGT (Gas) entering maintenance for 2 turns', 'maintenance'), 'Gas CCGT (Gas) santrali 2 tur boyunca bakıma giriyor');
@@ -100,6 +131,27 @@ eq(translateError('Username already exists'), 'Username already exists.');
 eq(translateError('Game is not in progress'), 'The game is not in progress.');
 eq(translateError('Total bid quantity 310.0 MW exceeds generator capacity 300.0 MW'), 'Total bid quantity 310.0 MW exceeds generator capacity 300.0 MW.');
 eq(translateError('Totally unknown ğüşıöç'), 'Totally unknown ğüşıöç');
+eq(translateError('No forecast demand found for game=7, turn=3, hour=14'), 'No forecast demand found for game 7, turn 3, hour 14.');
+eq(translateError('password: String should have at most 72 characters'), 'Password: must be at most 72 characters.');
+eq(translateError('password: String should have at least 1 character'), 'Password: must be at least 1 character.');
+eq(translateError('name: Field required'), 'Game name is required.');
+eq(translateError('name: Value error, Game name must not be empty'), 'Game name is required.');
+eq(translateError('company_name: Value error, company_name must not be empty'), 'Company name is required.');
+eq(translateError('max_turns: Input should be a valid integer, unable to parse string as an integer'), 'Number of turns must be an integer.');
+eq(translateError('email: value is not a valid email address: An email address must have an @-sign.'), 'Enter a valid email address.');
+eq(translateError('Not Found'), 'Not found.');
+eq(
+  localizeMessage({ key: 'v.bid.priceAscending', params: { prev: { num: 45, digits: 2 } } }),
+  'Price must be higher than the previous block (previous: 45.00 €/MWh).'
+);
+eq(
+  localizeMessage({ key: 'v.bid.totalOverCapacity', params: { total: { num: 310.5, digits: 1 }, cap: { num: 300, digits: 0 } } }),
+  'Total quantity (310.5 MW) exceeds plant capacity (300 MW).'
+);
+eq(
+  localizeMessage({ key: 'v.bid.generatorOffline', params: { status: { key: fmt.genStatusKey('offline'), lower: true } } }),
+  "The selected plant is not online (offline); you can't bid."
+);
 eq(translateEventDescription('Demand volatility detected: max ±15.2%', 'demand_volatility'), 'Demand volatility detected: max ±15.2%');
 eq(translateEventDescription('Generator Gas CCGT (Gas) entering maintenance for 2 turns', 'maintenance'), 'Generator Gas CCGT (Gas) entering maintenance for 2 turns');
 eq(translateEventDescription('Turn 3 processed: 24/24 hours cleared, 12345.6 MWh traded', 'turn_completed'), 'Turn 3 processed: 24/24 hours cleared, 12,345.6 MWh traded');
@@ -112,7 +164,11 @@ eq(t('lobby.listSubActive', { active: 3 }), '3 games in progress right now · ne
 eq(setLang('tr'), true, 'switch back returns changed=true');
 eq(localizeMessage({ raw: 'Username already exists' }), 'Bu kullanıcı adı zaten alınmış.');
 eq(t('err.register.failed', { error: { raw: 'Username already exists' } }), 'Kayıt tamamlanamadı: Bu kullanıcı adı zaten alınmış.');
-passed += 3;
+eq(
+  localizeMessage({ key: 'v.bid.priceAscending', params: { prev: { num: 45, digits: 2 } } }),
+  'Fiyat önceki bloktan yüksek olmalı (önceki: 45,00 €/MWh).'
+);
+passed += 4;
 
 // dictionary shape
 assert.equal(Object.keys(DICTS.tr).length, Object.keys(DICTS.en).length);
