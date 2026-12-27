@@ -25,17 +25,21 @@ jobs:
           set -euo pipefail
           # A short wait lets the package registry finish indexing the new package.
           for attempt in 1 2 3 4 5; do
-            code=$(curl -sS -o /tmp/pkg.json -w '%{http_code}' -X PATCH \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/user/packages/container/marketgame" \
-              -d '{"visibility":"public"}')
-            echo "attempt=$attempt http=$code"
-            if [ "$code" = "200" ]; then
-              cat /tmp/pkg.json | head -c 400
-              exit 0
-            fi
+            for endpoint in \
+              "https://api.github.com/users/$OWNER/packages/container/marketgame" \
+              "https://api.github.com/user/packages/container/marketgame"; do
+              code=$(curl -sS -o /tmp/pkg.json -w '%{http_code}' -X PATCH \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "$endpoint" \
+                -d '{"visibility":"public"}')
+              echo "attempt=$attempt endpoint=$endpoint http=$code"
+              if [ "$code" = "200" ]; then
+                cat /tmp/pkg.json | head -c 400
+                exit 0
+              fi
+            done
             sleep 6
           done
           echo "Could not set visibility automatically:"
