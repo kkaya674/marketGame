@@ -1381,9 +1381,15 @@ function numberToBidInput(value) {
 
 /**
  * Apply an Edit action from the bid book to the single-hour form. Callers must
- * have already resolved any unsaved Daily Table drafts for another generator.
+ * have already resolved any unsaved Daily Table drafts for another generator;
+ * once a cross-generator edit is confirmed, the old generator's drafts are
+ * discarded here so leftover rows cannot trigger phantom confirmations later.
+ * Same-generator edits keep the table drafts untouched.
  */
 function applyBidEdit(bid, genName, blocks) {
+  if (normGenId(bid.generator_id) !== normGenId(state.bulkBid.generatorId)) {
+    discardBulkDrafts();
+  }
   const bf = state.bidForm;
   bf.editingBidId = bid.id;
   // Keep raw values; the banner formats hour + fallback name at render time so it follows language switches.
@@ -1435,7 +1441,7 @@ function onBidEdit(bidId) {
       iconName: 'alert',
       confirmLabel: t('confirm.bulkGenSwitch.confirm'),
       cancelLabel: t('common.cancel'),
-      bodyHtml: `<p>${esc(t('confirm.bulkGenSwitch.body'))}</p>`,
+      bodyHtml: `<p>${esc(t('confirm.bulkGenEdit.body'))}</p>`,
       onConfirm: async () => {
         closeModal(true);
         applyBidEdit(bid, genName, blocks);

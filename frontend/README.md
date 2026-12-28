@@ -136,8 +136,11 @@ either draft. In table mode the bid card widens to `col-8` and the bid book move
   (`touched`) are never overwritten by a silent refresh — clean rows update from
   server data. Switching the generator with unsaved table edits asks for confirmation
   (`confirm.bulkGenSwitch.*`), in either mode; editing a bid that belongs to a
-  different generator from the bid book goes through the same confirmation before
-  switching to Single hour, so table drafts are never silently discarded.
+  different generator from the bid book asks through the edit-specific confirmation
+  (`confirm.bulkGenEdit.body`) before switching to Single hour. Confirming discards
+  the old generator's drafts immediately (so later edits or generator changes do not
+  prompt again); same-generator edits keep the table drafts, so drafts are never
+  silently discarded.
 - **Payload diff**: `rows` = every complete row that is new, differs from its
   single-block baseline, or was explicitly filled on a multi-block row (one block per
   hour); `cancel_hours` = single-block baseline rows emptied completely. Unchanged
