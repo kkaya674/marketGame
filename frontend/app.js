@@ -1343,32 +1343,48 @@ function onBidRemoveBlock(index) {
 }
 
 /**
+ * Expand a finite number into a plain decimal literal — never exponent notation.
+ * Tiny legal prices such as 1e-7 serialize as "0.0000001" so they survive the
+ * bid input round-trip and are accepted by parseLocaleNumber.
+ */
+function numberToPlainDecimal(value) {
+  let s = String(value);
+  if (!/[eE]/.test(s)) return s;
+  const negative = s.startsWith('-');
+  if (negative || s.startsWith('+')) s = s.slice(1);
+  const [mantissa, expRaw] = s.toLowerCase().split('e');
+  const exp = Number(expRaw);
+  const dot = mantissa.indexOf('.');
+  const digits = mantissa.replace('.', '');
+  const intLen = (dot === -1 ? mantissa.length : dot) + exp;
+  let out;
+  if (intLen <= 0) out = '0.' + '0'.repeat(-intLen) + digits;
+  else if (intLen >= digits.length) out = digits + '0'.repeat(intLen - digits.length);
+  else out = digits.slice(0, intLen) + '.' + digits.slice(intLen);
+  out = out.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  return (negative ? '-' : '') + out;
+}
+
+/**
  * Serialize a number for a bid input using the active locale's decimal mark ("," for TR,
  * "." for EN). Both are accepted by parseLocaleNumber in either language.
- * Precision-preserving: no rounding, so prefilled/saved rows compare equal to their
- * baseline and are never rewritten with rounded values (bulk contract §2.3 / §2.6).
+ * Precision-preserving and exponent-free: no rounding, so prefilled/saved rows compare
+ * equal to their baseline and are never rewritten with rounded or scientific values
+ * (bulk contract §2.3 / §2.6).
  */
 function numberToBidInput(value) {
   const n = num(value);
   if (n === null) return '';
   const sep = getLang() === 'tr' ? ',' : '.';
-  return String(n).replace('.', sep);
+  return numberToPlainDecimal(n).replace('.', sep);
 }
 
-function onBidEdit(bidId) {
-  const g = state.game;
+/**
+ * Apply an Edit action from the bid book to the single-hour form. Callers must
+ * have already resolved any unsaved Daily Table drafts for another generator.
+ */
+function applyBidEdit(bid, genName, blocks) {
   const bf = state.bidForm;
-  if (!g.data || g.data.status !== 'in_progress') {
-    toast({ key: 'toast.bidEditOnlyInProgress' }, 'warn');
-    return;
-  }
-  const bid = (g.bids || []).find((b) => Number(b.id) === Number(bidId));
-  if (!bid) {
-    toast({ key: 'toast.bidNotFound' }, 'error');
-    return;
-  }
-  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || '';
-  const blocks = Array.isArray(bid.blocks) && bid.blocks.length ? bid.blocks.slice(0, MAX_BID_BLOCKS) : [{ quantity_mw: '', price_eur_per_mwh: '' }];
   bf.editingBidId = bid.id;
   // Keep raw values; the banner formats hour + fallback name at render time so it follows language switches.
   bf.editingHour = num(bid.delivery_hour);
@@ -1392,6 +1408,42 @@ function onBidEdit(bidId) {
   if (card && typeof card.scrollIntoView === 'function') {
     card.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
   }
+}
+
+/** Edit a bid in the single-hour form; never silently discard unsaved table drafts of another generator. */
+function onBidEdit(bidId) {
+  const g = state.game;
+  const bf = state.bidForm;
+  if (!g.data || g.data.status !== 'in_progress') {
+    toast({ key: 'toast.bidEditOnlyInProgress' }, 'warn');
+    return;
+  }
+  const bid = (g.bids || []).find((b) => Number(b.id) === Number(bidId));
+  if (!bid) {
+    toast({ key: 'toast.bidNotFound' }, 'error');
+    return;
+  }
+  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || '';
+  const blocks = Array.isArray(bid.blocks) && bid.blocks.length ? bid.blocks.slice(0, MAX_BID_BLOCKS) : [{ quantity_mw: '', price_eur_per_mwh: '' }];
+
+  const bulk = state.bulkBid;
+  const tableGen = bulk.generatorId !== null ? normGenId(bulk.generatorId) : normGenId(bf.generatorId);
+  if (hasBulkDrafts(bulk) && normGenId(bid.generator_id) !== tableGen) {
+    openConfirm({
+      title: t('confirm.bulkGenSwitch.title'),
+      tone: 'danger',
+      iconName: 'alert',
+      confirmLabel: t('confirm.bulkGenSwitch.confirm'),
+      cancelLabel: t('common.cancel'),
+      bodyHtml: `<p>${esc(t('confirm.bulkGenSwitch.body'))}</p>`,
+      onConfirm: async () => {
+        closeModal(true);
+        applyBidEdit(bid, genName, blocks);
+      },
+    });
+    return;
+  }
+  applyBidEdit(bid, genName, blocks);
 }
 
 function onBidCancelEdit() {

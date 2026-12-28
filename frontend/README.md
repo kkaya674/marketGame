@@ -70,7 +70,9 @@ the app are relative (`./static/...`).
   (`€1,234.56`, `35.0%`); dates follow the same locale.
 - **Bid inputs**: both `,` and `.` are accepted as the decimal separator in both
   languages and are normalized to a JSON number (serialized with `.`) before the
-  request; edit mode pre-fills using the active locale's decimal mark.
+  request; edit mode pre-fills using the active locale's decimal mark. Prefill is
+  precision-preserving and never uses exponent notation (e.g. `1e-7` → `0,0000001` /
+  `0.0000001`), so stored values round-trip exactly.
 - **Backend strings**: known `detail` errors — including FastAPI/Pydantic 422 validation
   details (`field: String should have at most N characters`, `Field required`, …), role
   and business-rule errors and the demand-service error — plus the stable event
@@ -133,7 +135,9 @@ either draft. In table mode the bid card widens to `col-8` and the bid book move
   saves/cancels, after bulk saves and on generator switch. Rows the user typed into
   (`touched`) are never overwritten by a silent refresh — clean rows update from
   server data. Switching the generator with unsaved table edits asks for confirmation
-  (`confirm.bulkGenSwitch.*`), in either mode.
+  (`confirm.bulkGenSwitch.*`), in either mode; editing a bid that belongs to a
+  different generator from the bid book goes through the same confirmation before
+  switching to Single hour, so table drafts are never silently discarded.
 - **Payload diff**: `rows` = every complete row that is new, differs from its
   single-block baseline, or was explicitly filled on a multi-block row (one block per
   hour); `cancel_hours` = single-block baseline rows emptied completely. Unchanged
