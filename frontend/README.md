@@ -159,11 +159,14 @@ either draft. In table mode the bid card widens to `col-8` and the bid book move
   | `Ctrl/Cmd+D` or `Aşağı doldur` | copies the focused row's qty + price into every later hour (h+1..24); empty source → warn toast, no change; warns how many untouched multi-block rows will be replaced |
   | `Ctrl/Cmd+Enter` | save from anywhere in the table-mode card |
   | `Ctrl/Cmd+V` (paste) | Excel/Sheets paste parser (below) |
-  | `Tablist` | `←` / `→` / `Home` / `End` move between the Single hour and Daily Table tabs |
+  | `Tablist` | `←` / `→` switch between the Single hour and Daily Table tabs; `Home` → Single hour, `End` → Daily Table |
 
 - **Paste from Excel / Google Sheets**: TSV first; `;` rows when every line uses it;
   bare-comma CSV only when quote-free, uniform ≥2 fields and not ambiguous with
   Turkish decimals (`45,5` stays a single decimal column); otherwise single-column.
+  A single comma row is split only when unambiguous: 3 fields with a valid hour token
+  (`5,45,62`) or 2 fields where at least one is a dot decimal/non-numeric
+  (`45.5,62`); `45,62` stays one decimal cell.
   - 2 columns × N rows → qty + price from the focused hour downward, regardless of
     which column is focused; extra rows past hour 24 are ignored with a warning.
   - 3 columns × N rows → hour-first (`1`–`24`, `01`, `1:00`, `Saat 05`, `Hour 5`);

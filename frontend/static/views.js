@@ -1140,6 +1140,9 @@ export function bulkRowPatch(h) {
 function bulkCountErrorCells(bulk) {
   let n = 0;
   for (const h of HOURS) {
+    // Only count errors the user can actually see: cell messages stay hidden until the
+    // row is blurred/pasted/filled down or a save is attempted (design spec §2.4).
+    if (!bulkErrorsVisible(bulk, h)) continue;
     const e = (bulk.errors && bulk.errors[h]) || {};
     if (e.quantity_mw) n += 1;
     if (e.price_eur_per_mwh) n += 1;
@@ -1328,7 +1331,9 @@ function bidFormCard() {
     ? `<div class="alert alert-error" role="alert">${icon('alert', { size: 18 })}<div>${esc(localizeMessage(bannerMsg))}</div></div>`
     : '';
   const genError = tableMode ? bulk.generatorError : err.generator;
-  const genField = bidGeneratorField({ gens, selected, error: genError, disabled: !inProgress });
+  // While a bulk save is in flight the generator selector is locked too, so the visible
+  // selection can never drift from the generator the pending request targets.
+  const genField = bidGeneratorField({ gens, selected, error: genError, disabled: !inProgress || (tableMode && !!bulk.pending) });
 
   /* ---- single-hour panel (existing behaviour, untouched markup) ---- */
   const blockRows = blocks.map((block, i) => {

@@ -1342,13 +1342,17 @@ function onBidRemoveBlock(index) {
   renderApp();
 }
 
-/** Serialize a number for a bid input using the active locale's decimal mark ("," for TR, "." for EN). Both are accepted by parseLocaleNumber in either language. */
+/**
+ * Serialize a number for a bid input using the active locale's decimal mark ("," for TR,
+ * "." for EN). Both are accepted by parseLocaleNumber in either language.
+ * Precision-preserving: no rounding, so prefilled/saved rows compare equal to their
+ * baseline and are never rewritten with rounded values (bulk contract §2.3 / §2.6).
+ */
 function numberToBidInput(value) {
   const n = num(value);
   if (n === null) return '';
-  const rounded = Math.round(n * 100) / 100;
   const sep = getLang() === 'tr' ? ',' : '.';
-  return String(rounded).replace('.', sep);
+  return String(n).replace('.', sep);
 }
 
 function onBidEdit(bidId) {
@@ -1922,13 +1926,18 @@ function handleBulkKeydown(event) {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return false;
 
-  // Mode tablist: ArrowLeft/Right + Home/End move and activate the other tab.
+  // Mode tablist (APG tabs pattern): Home → first tab (single), End → last tab (table);
+  // ArrowLeft/Right move and activate the other tab (wrapping between the two).
   if (target.getAttribute('role') === 'tab' && target.getAttribute('data-action') === 'bulk-mode') {
     const key = event.key;
     if (key === 'ArrowRight' || key === 'ArrowLeft' || key === 'Home' || key === 'End') {
       event.preventDefault();
-      const other = target.getAttribute('data-mode') === 'table' ? 'single' : 'table';
-      switchBidMode(other);
+      const current = target.getAttribute('data-mode') === 'table' ? 'table' : 'single';
+      let next;
+      if (key === 'Home') next = 'single';
+      else if (key === 'End') next = 'table';
+      else next = current === 'table' ? 'single' : 'table';
+      if (next !== current) switchBidMode(next);
       return true;
     }
     return false;
@@ -2141,14 +2150,29 @@ function parseBulkPaste(text) {
   if (allSemi) {
     return { grid: lines.map((l) => l.split(';').map((c) => c.trim())) };
   }
-  if (lines.length > 1 && !/["']/.test(text) && lines.every((l) => l.includes(','))) {
+  if (!/["']/.test(text) && lines.every((l) => l.includes(','))) {
     const split = lines.map((l) => l.split(',').map((c) => c.trim()));
-    const counts = new Set(split.map((r) => r.length));
-    const fieldCount = split[0].length;
-    const trDecimalRe = /^[+-]?\d+,\d+$/;
-    const allTrDecimals = lines.every((l) => trDecimalRe.test(l.trim()));
-    const uniform = counts.size === 1 && fieldCount >= 2;
-    if (uniform && !(fieldCount === 2 && allTrDecimals)) return { grid: split };
+    if (lines.length > 1) {
+      const counts = new Set(split.map((r) => r.length));
+      const fieldCount = split[0].length;
+      const trDecimalRe = /^[+-]?\d+,\d+$/;
+      const allTrDecimals = lines.every((l) => trDecimalRe.test(l.trim()));
+      const uniform = counts.size === 1 && fieldCount >= 2;
+      if (uniform && !(fieldCount === 2 && allTrDecimals)) return { grid: split };
+    } else {
+      // Single-line comma row: accept only unambiguous splits.
+      //  - 3 fields with a valid hour token (hour-first), e.g. "5,45,62" / "Saat 05,45,62";
+      //  - 2 fields where at least one is a dot decimal or non-numeric ("45.5,62", "45,62.5", "45,x"),
+      //    so the comma cannot be read as a Turkish decimal mark.
+      //  - "45,62" stays a single decimal cell.
+      const fields = split[0];
+      if (fields.length === 3 && parsePastedHour(fields[0]) !== null) return { grid: split };
+      if (fields.length === 2) {
+        const hasDotDecimal = fields.some((c) => /^[+-]?\d+\.\d+$/.test(c));
+        const hasNonNumeric = fields.some((c) => c !== '' && !/^[+-]?\d+(?:[.,]\d+)?$/.test(c));
+        if (hasDotDecimal || hasNonNumeric) return { grid: split };
+      }
+    }
   }
   return { grid: lines.map((l) => [l.trim()]) };
 }
@@ -2485,9 +2509,11 @@ function handleSubmit(event) {
       submitJoinGame();
       break;
     case 'bid':
-      // Shared form: table mode saves the table, single mode keeps the existing single-bid flow.
-      if (state.bulkBid && state.bulkBid.mode === 'table') submitBulkBid();
-      else submitBid();
+      // Shared form: in table mode never save from a submit event — Enter on the shared
+      // generator select (implicit submission through the hidden #bid-submit) must not
+      // persist the table; only the Save button or Ctrl/Cmd+Enter do (contract §2.5.1).
+      if (state.bulkBid && state.bulkBid.mode === 'table') return;
+      submitBid();
       break;
     default:
       break;

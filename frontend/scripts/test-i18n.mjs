@@ -157,6 +157,7 @@ eq(translateError('Username already exists'), 'Username already exists.');
 eq(translateError('Game is not in progress'), 'The game is not in progress.');
 eq(translateError('Total bid quantity 310.0 MW exceeds generator capacity 300.0 MW'), 'Total bid quantity 310.0 MW exceeds generator capacity 300.0 MW.');
 eq(translateError('Totally unknown ğüşıöç'), 'Totally unknown ğüşıöç');
+eq(translateError('No forecast demand found for game=7, turn=3, hour=14'), 'No forecast demand found for game 7, turn 3, hour 14.');
 // TES-80 bulk bid endpoint error details + bulk table microcopy (EN)
 eq(translateError('Bulk request must include at least one row or cancel hour'), 'Bulk request must include at least one row or cancel hour.');
 eq(translateError('Bulk request exceeds maximum of 24 rows'), 'Bulk request can contain at most 24 rows.');
