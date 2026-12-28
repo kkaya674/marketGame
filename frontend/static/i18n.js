@@ -679,6 +679,7 @@ const TR = {
   'confirm.bulkGenSwitch.title': 'Santral değiştirilsin mi?',
   'confirm.bulkGenSwitch.body': 'Günlük tabloda kaydedilmemiş değişiklikler var. Santrali değiştirirseniz bu değişiklikler atılır ve yeni santralin teklifleri yüklenir.',
   'confirm.bulkGenSwitch.confirm': 'Değiştir ve devam et',
+  'confirm.bulkGenEdit.body': 'Günlük tabloda kaydedilmemiş değişiklikler var. Bu teklifi düzenlemek için santral değiştirilir; değişiklikleriniz atılır ve seçilen teklif tek saatlik forma yüklenir.',
   /* ---- modal & help --------------------------------------------------- */
   'modal.help.title': 'Nasıl Oynanır?',
   'modal.closeAria': 'Pencereyi kapat',
@@ -1494,6 +1495,7 @@ const EN = {
   'confirm.bulkGenSwitch.title': 'Switch power plant?',
   'confirm.bulkGenSwitch.body': "The Daily Table has unsaved changes. Switching the power plant discards them and loads the new plant's bids.",
   'confirm.bulkGenSwitch.confirm': 'Switch and continue',
+  'confirm.bulkGenEdit.body': 'The Daily Table has unsaved changes. Editing this bid switches the power plant, discards your changes and loads the selected bid into the single-hour form.',
   /* ---- modal & help --------------------------------------------------- */
   'modal.help.title': 'How to play',
   'modal.closeAria': 'Close dialog',

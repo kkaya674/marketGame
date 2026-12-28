@@ -87,6 +87,9 @@ eq(t('bulk.hint', { mod: '⌘' }), 'Excel’den kopyalayıp tabloya yapıştıra
 eq(t('bulk.stateMulti'), 'Çok bloklu');
 eq(t('bulk.stateCancel'), 'İptal');
 eq(t('confirm.bulkClearAll.cancelNote', { count: 3 }), 'Kaydettiğinizde mevcut teklifi olan 3 saat iptal edilecek.');
+eq(t('confirm.bulkGenSwitch.body'), 'Günlük tabloda kaydedilmemiş değişiklikler var. Santrali değiştirirseniz bu değişiklikler atılır ve yeni santralin teklifleri yüklenir.');
+eq(t('confirm.bulkGenEdit.body'), 'Günlük tabloda kaydedilmemiş değişiklikler var. Bu teklifi düzenlemek için santral değiştirilir; değişiklikleriniz atılır ve seçilen teklif tek saatlik forma yüklenir.');
+eq(t('confirm.bulkGenEdit.body') !== t('confirm.bulkGenSwitch.body'), true, 'edit-path confirmation uses dedicated body copy');
 
 // review-round coverage: demand service + Pydantic 422 validation details (TR)
 eq(translateError('No forecast demand found for game=7, turn=3, hour=14'), 'Oyun 7, tur 3, saat 14 için talep tahmini bulunamadı.');
@@ -179,6 +182,9 @@ eq(t('toast.bulkCancelled', { count: 2 }), '2 hours cancelled');
 eq(t('bulk.stateMulti'), 'Multi-block');
 eq(t('bulk.stateCancel'), 'Cancel');
 eq(t('confirm.bulkClearAll.cancelNote', { count: 3 }), 'When you save, 3 hours with existing bids will be cancelled.');
+eq(t('confirm.bulkGenSwitch.body'), "The Daily Table has unsaved changes. Switching the power plant discards them and loads the new plant's bids.");
+eq(t('confirm.bulkGenEdit.body'), 'The Daily Table has unsaved changes. Editing this bid switches the power plant, discards your changes and loads the selected bid into the single-hour form.');
+eq(t('confirm.bulkGenEdit.body') !== t('confirm.bulkGenSwitch.body'), true, 'edit-path confirmation uses dedicated EN body copy');
 eq(translateError('password: String should have at most 72 characters'), 'Password: must be at most 72 characters.');
 eq(translateError('password: String should have at least 1 character'), 'Password: must be at least 1 character.');
 eq(translateError('name: Field required'), 'Game name is required.');
