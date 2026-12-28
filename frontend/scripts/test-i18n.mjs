@@ -64,6 +64,30 @@ eq(translateError('Some totally unknown backend message — ğüşıöç'), 'Som
 eq(translateError(''), '', 'empty detail');
 eq(translateError(null), '', 'null detail');
 
+// TES-80 bulk bid endpoint error details + bulk table microcopy (TR)
+eq(translateError('Bulk request must include at least one row or cancel hour'), 'Toplu istek en az bir satır ya da iptal saati içermeli.');
+eq(translateError('Bulk request exceeds maximum of 24 rows'), 'Toplu istek en fazla 24 satır içerebilir.');
+eq(translateError('Duplicate delivery_hour 7 in bulk rows'), 'Toplu satırlarda 7. saat birden fazla kez geçiyor.');
+eq(translateError('delivery_hour 5 cannot be both submitted and cancelled'), 'Saat 5 hem kaydedilecek hem iptal edilecek satırlarda olamaz.');
+eq(translateError('Delivery hour must be between 1 and 24'), 'Teslim saati 1–24 arasında olmalı.');
+eq(localizeMessage({ key: 'v.bulk.needPrice' }), 'Fiyat gerekli');
+eq(localizeMessage({ key: 'v.bulk.needQty' }), 'Miktar gerekli');
+eq(localizeMessage({ key: 'v.bulk.qtyOverCap', params: { cap: { num: 300, digits: 0 } } }), 'Kapasite: 300 MW');
+eq(localizeMessage({ key: 'v.bulk.qtyMax', params: { max: { num: 100000, digits: 0 } } }), 'En fazla 100.000');
+eq(localizeMessage({ key: 'v.bulk.overAvail', params: { avail: '225,0' } }), 'Kullanılabilir: 225,0 MW');
+eq(t('bulk.save', { count: 24 }), 'Tabloyu Kaydet (24)');
+eq(t('bulk.saveCancel', { count: 2 }), 'İptalleri Kaydet (2)');
+eq(t('bulk.summaryHours', { filled: 5 }), '5 / 24 saat');
+eq(t('bulk.changesRowsOne'), '1 satır kaydedilecek');
+eq(t('bulk.changesCancel', { count: 2 }), '2 saat iptal edilecek');
+eq(t('toast.bulkSaved', { count: 24 }), '24 saat kaydedildi');
+eq(t('toast.bulkSavedOne'), '1 saat kaydedildi');
+eq(t('toast.bulkCancelled', { count: 2 }), '2 saat iptal edildi');
+eq(t('bulk.hint', { mod: '⌘' }), 'Excel’den kopyalayıp tabloya yapıştırabilirsiniz (⌘+V). Ok tuşlarıyla gezinin; ⌘+D satırı aşağı doldurur.');
+eq(t('bulk.stateMulti'), 'Çok bloklu');
+eq(t('bulk.stateCancel'), 'İptal');
+eq(t('confirm.bulkClearAll.cancelNote', { count: 3 }), 'Kaydettiğinizde mevcut teklifi olan 3 saat iptal edilecek.');
+
 // review-round coverage: demand service + Pydantic 422 validation details (TR)
 eq(translateError('No forecast demand found for game=7, turn=3, hour=14'), 'Oyun 7, tur 3, saat 14 için talep tahmini bulunamadı.');
 eq(translateError('password: String should have at most 72 characters'), 'Şifre: en fazla 72 karakter olabilir.');
@@ -134,6 +158,27 @@ eq(translateError('Game is not in progress'), 'The game is not in progress.');
 eq(translateError('Total bid quantity 310.0 MW exceeds generator capacity 300.0 MW'), 'Total bid quantity 310.0 MW exceeds generator capacity 300.0 MW.');
 eq(translateError('Totally unknown ğüşıöç'), 'Totally unknown ğüşıöç');
 eq(translateError('No forecast demand found for game=7, turn=3, hour=14'), 'No forecast demand found for game 7, turn 3, hour 14.');
+// TES-80 bulk bid endpoint error details + bulk table microcopy (EN)
+eq(translateError('Bulk request must include at least one row or cancel hour'), 'Bulk request must include at least one row or cancel hour.');
+eq(translateError('Bulk request exceeds maximum of 24 rows'), 'Bulk request can contain at most 24 rows.');
+eq(translateError('Duplicate delivery_hour 7 in bulk rows'), 'Delivery hour 7 appears more than once in the bulk rows.');
+eq(translateError('delivery_hour 5 cannot be both submitted and cancelled'), 'Delivery hour 5 cannot be both submitted and cancelled.');
+eq(localizeMessage({ key: 'v.bulk.needPrice' }), 'Price required');
+eq(localizeMessage({ key: 'v.bulk.needQty' }), 'Quantity required');
+eq(localizeMessage({ key: 'v.bulk.qtyOverCap', params: { cap: { num: 300, digits: 0 } } }), 'Capacity: 300 MW');
+eq(localizeMessage({ key: 'v.bulk.qtyMax', params: { max: { num: 100000, digits: 0 } } }), 'Max 100,000');
+eq(localizeMessage({ key: 'v.bulk.overAvail', params: { avail: '225.0' } }), 'Available: 225.0 MW');
+eq(t('bulk.save', { count: 24 }), 'Save table (24)');
+eq(t('bulk.saveCancel', { count: 2 }), 'Save cancellations (2)');
+eq(t('bulk.summaryHours', { filled: 5 }), '5 / 24 hours');
+eq(t('bulk.changesRowsOne'), '1 row to save');
+eq(t('bulk.changesCancel', { count: 2 }), '2 hours to cancel');
+eq(t('toast.bulkSaved', { count: 24 }), '24 hours saved');
+eq(t('toast.bulkSavedOne'), '1 hour saved');
+eq(t('toast.bulkCancelled', { count: 2 }), '2 hours cancelled');
+eq(t('bulk.stateMulti'), 'Multi-block');
+eq(t('bulk.stateCancel'), 'Cancel');
+eq(t('confirm.bulkClearAll.cancelNote', { count: 3 }), 'When you save, 3 hours with existing bids will be cancelled.');
 eq(translateError('password: String should have at most 72 characters'), 'Password: must be at most 72 characters.');
 eq(translateError('password: String should have at least 1 character'), 'Password: must be at least 1 character.');
 eq(translateError('name: Field required'), 'Game name is required.');

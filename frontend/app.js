@@ -12,13 +12,21 @@ import {
   createGameState,
   createLobbyState,
   createBidForm,
+  createBulkBidState,
   createAuthState,
   createJoinForm,
   resetBidForm,
   setByPath,
   clearSessionState,
 } from './static/state.js';
-import { authView, lobbyView, gameView } from './static/views.js';
+import {
+  authView,
+  lobbyView,
+  gameView,
+  bulkRowState,
+  bulkRowPatch,
+  bulkFooterPatch,
+} from './static/views.js';
 import {
   toast,
   retranslateToasts,
@@ -38,6 +46,8 @@ import {
   num,
   hourLabel,
   formatNumber,
+  pad2,
+  HOURS,
   REGISTER_ROLE_VALUES,
   JOIN_ROLE_VALUES,
   genStatusTone,
@@ -50,6 +60,7 @@ import {
   setLang,
   initLang,
   translateEventDescription,
+  localizeMessage,
 } from './static/i18n.js';
 import { icon } from './static/icons.js';
 
@@ -311,6 +322,7 @@ function onRouteEnter(r) {
     if (state.game.id !== r.id) {
       state.game = createGameState(r.id);
       state.bidForm = createBidForm();
+      state.bulkBid = createBulkBidState();
       state.joinForm = null;
     }
     renderApp();
@@ -367,7 +379,7 @@ function pollTick() {
   if (r.name === 'game') {
     const g = state.game;
     if (g.id !== r.id || g.loading || g.refreshing || !g.data) return;
-    if (state.bidForm.pending) return;
+    if (state.bidForm.pending || state.bulkBid.pending) return;
     const age = g.lastUpdated ? Date.now() - g.lastUpdated.getTime() : Infinity;
     if (age < 8000) return;
     loadGame(r.id, { silent: true, quiet: true });
@@ -561,6 +573,7 @@ function finishAuth(res, toastKey) {
   state.lobby = createLobbyState();
   state.game = createGameState(null);
   state.bidForm = createBidForm();
+  state.bulkBid = createBulkBidState();
   state.joinForm = null;
   let target = state.redirectAfterAuth || '#/lobby';
   if (!/^#\/(lobby|game\/\d+)$/.test(target)) target = '#/lobby';
@@ -950,6 +963,9 @@ async function loadGame(gameId, { silent = false, quiet = false } = {}) {
   }
 
   ensureBidFormDefaults();
+  // Reconcile the Daily Table baseline from fresh g.bids: untouched rows refresh,
+  // rows the user has typed into keep their drafts during silent refreshes.
+  syncBulkBidBaseline();
   g.loading = false;
   g.refreshing = false;
   g.error = null;
@@ -1326,29 +1342,49 @@ function onBidRemoveBlock(index) {
   renderApp();
 }
 
-/** Serialize a number for a bid input using the active locale's decimal mark ("," for TR, "." for EN). Both are accepted by parseLocaleNumber in either language. */
+/**
+ * Expand a finite number into a plain decimal literal — never exponent notation.
+ * Tiny legal prices such as 1e-7 serialize as "0.0000001" so they survive the
+ * bid input round-trip and are accepted by parseLocaleNumber.
+ */
+function numberToPlainDecimal(value) {
+  let s = String(value);
+  if (!/[eE]/.test(s)) return s;
+  const negative = s.startsWith('-');
+  if (negative || s.startsWith('+')) s = s.slice(1);
+  const [mantissa, expRaw] = s.toLowerCase().split('e');
+  const exp = Number(expRaw);
+  const dot = mantissa.indexOf('.');
+  const digits = mantissa.replace('.', '');
+  const intLen = (dot === -1 ? mantissa.length : dot) + exp;
+  let out;
+  if (intLen <= 0) out = '0.' + '0'.repeat(-intLen) + digits;
+  else if (intLen >= digits.length) out = digits + '0'.repeat(intLen - digits.length);
+  else out = digits.slice(0, intLen) + '.' + digits.slice(intLen);
+  out = out.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  return (negative ? '-' : '') + out;
+}
+
+/**
+ * Serialize a number for a bid input using the active locale's decimal mark ("," for TR,
+ * "." for EN). Both are accepted by parseLocaleNumber in either language.
+ * Precision-preserving and exponent-free: no rounding, so prefilled/saved rows compare
+ * equal to their baseline and are never rewritten with rounded or scientific values
+ * (bulk contract §2.3 / §2.6).
+ */
 function numberToBidInput(value) {
   const n = num(value);
   if (n === null) return '';
-  const rounded = Math.round(n * 100) / 100;
   const sep = getLang() === 'tr' ? ',' : '.';
-  return String(rounded).replace('.', sep);
+  return numberToPlainDecimal(n).replace('.', sep);
 }
 
-function onBidEdit(bidId) {
-  const g = state.game;
+/**
+ * Apply an Edit action from the bid book to the single-hour form. Callers must
+ * have already resolved any unsaved Daily Table drafts for another generator.
+ */
+function applyBidEdit(bid, genName, blocks) {
   const bf = state.bidForm;
-  if (!g.data || g.data.status !== 'in_progress') {
-    toast({ key: 'toast.bidEditOnlyInProgress' }, 'warn');
-    return;
-  }
-  const bid = (g.bids || []).find((b) => Number(b.id) === Number(bidId));
-  if (!bid) {
-    toast({ key: 'toast.bidNotFound' }, 'error');
-    return;
-  }
-  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || '';
-  const blocks = Array.isArray(bid.blocks) && bid.blocks.length ? bid.blocks.slice(0, MAX_BID_BLOCKS) : [{ quantity_mw: '', price_eur_per_mwh: '' }];
   bf.editingBidId = bid.id;
   // Keep raw values; the banner formats hour + fallback name at render time so it follows language switches.
   bf.editingHour = num(bid.delivery_hour);
@@ -1364,12 +1400,50 @@ function onBidEdit(bidId) {
   bf.errors = makeBidErrors(bf.blocks.length);
   bf.generalError = '';
   bf.pending = false;
+  // Editing happens in the single-hour form; leave the Daily Table so the form is visible.
+  state.bulkBid.mode = 'single';
   state.focusAfterRender = 'bid-block-0-qty';
   renderApp();
   const card = document.querySelector('.bid-form-card');
   if (card && typeof card.scrollIntoView === 'function') {
     card.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
   }
+}
+
+/** Edit a bid in the single-hour form; never silently discard unsaved table drafts of another generator. */
+function onBidEdit(bidId) {
+  const g = state.game;
+  const bf = state.bidForm;
+  if (!g.data || g.data.status !== 'in_progress') {
+    toast({ key: 'toast.bidEditOnlyInProgress' }, 'warn');
+    return;
+  }
+  const bid = (g.bids || []).find((b) => Number(b.id) === Number(bidId));
+  if (!bid) {
+    toast({ key: 'toast.bidNotFound' }, 'error');
+    return;
+  }
+  const genName = bid.generator_name || ((g.generators || []).find((x) => Number(x.id) === Number(bid.generator_id)) || {}).name || '';
+  const blocks = Array.isArray(bid.blocks) && bid.blocks.length ? bid.blocks.slice(0, MAX_BID_BLOCKS) : [{ quantity_mw: '', price_eur_per_mwh: '' }];
+
+  const bulk = state.bulkBid;
+  const tableGen = bulk.generatorId !== null ? normGenId(bulk.generatorId) : normGenId(bf.generatorId);
+  if (hasBulkDrafts(bulk) && normGenId(bid.generator_id) !== tableGen) {
+    openConfirm({
+      title: t('confirm.bulkGenSwitch.title'),
+      tone: 'danger',
+      iconName: 'alert',
+      confirmLabel: t('confirm.bulkGenSwitch.confirm'),
+      cancelLabel: t('common.cancel'),
+      bodyHtml: `<p>${esc(t('confirm.bulkGenSwitch.body'))}</p>`,
+      onConfirm: async () => {
+        closeModal(true);
+        applyBidEdit(bid, genName, blocks);
+      },
+    });
+    return;
+  }
+  applyBidEdit(bid, genName, blocks);
 }
 
 function onBidCancelEdit() {
@@ -1424,6 +1498,926 @@ function confirmCancelBid(bidId) {
       }
     },
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Bulk bidding — Excel-like 24-hour Daily Table (TES-80, spec TES-83) */
+/* ------------------------------------------------------------------ */
+
+const BULK_QTY_MAX = 100000;
+
+/** True on fine pointers (mouse/trackpad) — only then clear actions hand focus back to a cell. */
+function bulkFinePointer() {
+  try {
+    return !(typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+  } catch (_err) {
+    return true;
+  }
+}
+
+/** Announce a message through the table's polite live region (#bulk-live). */
+function announceBulk(message) {
+  const text = localizeMessage(message);
+  if (!text) return;
+  window.requestAnimationFrame(() => {
+    const el = document.getElementById('bulk-live');
+    if (el) el.textContent = text;
+  });
+}
+
+function normGenId(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function bulkSelectedGen() {
+  const gens = Array.isArray(state.game.generators) ? state.game.generators : [];
+  return gens.find((x) => Number(x.id) === Number(state.bidForm.generatorId)) || null;
+}
+
+/** Same generator rules as the single-hour form (selected + online). */
+function bulkGeneratorError(gen) {
+  if (!gen) return { key: 'v.bid.generatorInvalid' };
+  if (genStatusTone(gen.status) !== 'online') {
+    return { key: 'v.bid.generatorOffline', params: { status: { key: genStatusKey(gen.status), lower: true } } };
+  }
+  return null;
+}
+
+/**
+ * Validate all 24 rows + generator, store deferred errors on state.bulkBid and
+ * build the POST /market/bids/bulk payload from the baseline diff:
+ *  - rows: new / changed / replaced-complete rows (one block each)
+ *  - cancel_hours: single-block baseline rows the user emptied completely
+ *  - partial rows, untouched multi-block rows and unchanged prefilled rows are never sent
+ */
+function validateBulkBid() {
+  const g = state.game;
+  const d = g.data;
+  const bulk = state.bulkBid;
+  const gen = bulkSelectedGen();
+  const cap = gen ? num(gen.capacity_mw) : null;
+  const avail = gen ? (num(gen.capacity_mw) ?? 0) * (num(gen.availability) ?? 0) : null;
+  const errors = {};
+  let errorCells = 0;
+
+  for (const h of HOURS) {
+    const row = bulk.rows[h] || { quantity_mw: '', price_eur_per_mwh: '' };
+    const qRaw = String(row.quantity_mw ?? '').trim();
+    const pRaw = String(row.price_eur_per_mwh ?? '').trim();
+    const e = { quantity_mw: null, price_eur_per_mwh: null, warn: false };
+    const qEmpty = qRaw === '';
+    const pEmpty = pRaw === '';
+    if (!qEmpty || !pEmpty) {
+      let qty = null;
+      let price = null;
+      if (!qEmpty) {
+        qty = parseLocaleNumber(qRaw);
+        if (qty === null) e.quantity_mw = { key: 'v.bulk.qtyInvalid' };
+        else if (qty < 1) e.quantity_mw = { key: 'v.bulk.qtyMin' };
+        else if (qty > BULK_QTY_MAX) e.quantity_mw = { key: 'v.bulk.qtyMax', params: { max: { num: BULK_QTY_MAX, digits: 0 } } };
+        else if (cap !== null && qty > cap + 1e-9) {
+          e.quantity_mw = { key: 'v.bulk.qtyOverCap', params: { cap: { num: cap, digits: 0 } } };
+        }
+      } else {
+        // Partial row: flag the empty counterpart so the user sees where to type.
+        e.quantity_mw = { key: 'v.bulk.needQty' };
+      }
+      if (!pEmpty) {
+        price = parseLocaleNumber(pRaw);
+        if (price === null) e.price_eur_per_mwh = { key: 'v.bulk.priceInvalid' };
+        else if (price < 0 || price > 500) e.price_eur_per_mwh = { key: 'v.bulk.priceRange' };
+      } else {
+        e.price_eur_per_mwh = { key: 'v.bulk.needPrice' };
+      }
+      // Soft amber warning (still valid): above capacity x availability.
+      if (!e.quantity_mw && !e.price_eur_per_mwh && qty !== null && avail !== null && qty > avail + 1e-9) {
+        e.warn = true;
+      }
+    }
+    if (e.quantity_mw) errorCells += 1;
+    if (e.price_eur_per_mwh) errorCells += 1;
+    errors[h] = e;
+  }
+
+  const genErr = bulkGeneratorError(gen);
+  bulk.errors = errors;
+  bulk.generatorError = genErr;
+
+  const rows = [];
+  const cancelHours = [];
+  for (const h of HOURS) {
+    const st = bulkRowState(bulk, h);
+    if (st === 'new' || st === 'changed' || st === 'replaced') {
+      const qty = parseLocaleNumber(bulk.rows[h].quantity_mw);
+      const price = parseLocaleNumber(bulk.rows[h].price_eur_per_mwh);
+      if (qty !== null && price !== null) {
+        rows.push({ delivery_hour: h, blocks: [{ quantity_mw: qty, price_eur_per_mwh: price }] });
+      }
+    } else if (st === 'cleared') {
+      cancelHours.push(h);
+    }
+  }
+
+  const valid = !genErr && errorCells === 0;
+  const hasChanges = rows.length > 0 || cancelHours.length > 0;
+  const payload = valid && hasChanges && d && gen
+    ? {
+        game_id: d.id,
+        generator_id: Number(gen.id),
+        market_type: 'day_ahead',
+        rows,
+        cancel_hours: cancelHours,
+      }
+    : null;
+  return { valid, errors, generatorError: genErr, errorCells, rows, cancelHours, payload };
+}
+
+/** Focus order for invalid save attempts: generator first, then cells in DOM order (hour asc, qty before price). */
+function bulkErrorFocusIds(result) {
+  const ids = [];
+  if (result.generatorError) ids.push('bid-generator');
+  for (const h of HOURS) {
+    const e = result.errors[h] || {};
+    if (e.quantity_mw) ids.push(`bulk-qty-${h}`);
+    if (e.price_eur_per_mwh) ids.push(`bulk-price-${h}`);
+  }
+  return ids;
+}
+
+/** Server snapshot per hour for the selected generator from g.bids (active day_ahead bids). */
+function bulkBaselineFromServer(genId) {
+  const g = state.game;
+  const map = {};
+  for (const h of HOURS) map[h] = { kind: 'none', bidId: null, blockCount: 0 };
+  if (genId === null || !g.joined) return map;
+  const latest = new Map();
+  for (const b of Array.isArray(g.bids) ? g.bids : []) {
+    if (!b || Number(b.generator_id) !== Number(genId)) continue;
+    if ((b.market_type || 'day_ahead') !== 'day_ahead') continue;
+    if (b.status && b.status !== 'active') continue;
+    const h = num(b.delivery_hour);
+    if (!Number.isInteger(h) || h < 1 || h > 24) continue;
+    const prev = latest.get(h);
+    if (!prev || (num(b.id) ?? 0) > (num(prev.id) ?? 0)) latest.set(h, b);
+  }
+  for (const h of HOURS) {
+    const bid = latest.get(h);
+    if (!bid) continue;
+    const blocks = Array.isArray(bid.blocks) ? bid.blocks : [];
+    if (blocks.length === 1) {
+      const q = num(blocks[0] && blocks[0].quantity_mw);
+      const p = num(blocks[0] && blocks[0].price_eur_per_mwh);
+      if (q !== null && p !== null) {
+        map[h] = { kind: 'single', bidId: bid.id, blockCount: 1, quantity_mw: q, price_eur_per_mwh: p };
+        continue;
+      }
+    }
+    map[h] = {
+      kind: 'multi',
+      bidId: bid.id,
+      blockCount: blocks.length,
+      total_mw: blocks.reduce((s, x) => s + (num(x && x.quantity_mw) ?? 0), 0),
+    };
+  }
+  return map;
+}
+
+function bulkBaselineEqual(a, b) {
+  if (!a || !b) return false;
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'none') return true;
+  if (a.kind === 'single') {
+    const aq = num(a.quantity_mw);
+    const bq = num(b.quantity_mw);
+    const ap = num(a.price_eur_per_mwh);
+    const bp = num(b.price_eur_per_mwh);
+    return (
+      normGenId(a.bidId) === normGenId(b.bidId) &&
+      aq !== null && bq !== null && Math.abs(aq - bq) < 1e-9 &&
+      ap !== null && bp !== null && Math.abs(ap - bp) < 1e-9
+    );
+  }
+  return normGenId(a.bidId) === normGenId(b.bidId) && Number(a.blockCount) === Number(b.blockCount);
+}
+
+function applyBulkBaselineRow(bulk, h, base, overwriteRow) {
+  bulk.baseline[h] = base;
+  if (!overwriteRow) return;
+  bulk.rows[h] = base.kind === 'single'
+    ? { quantity_mw: numberToBidInput(base.quantity_mw), price_eur_per_mwh: numberToBidInput(base.price_eur_per_mwh) }
+    : { quantity_mw: '', price_eur_per_mwh: '' };
+}
+
+/**
+ * Reconcile the table with g.bids. First bind / generator switch (re)prefills
+ * every row (single → inputs, multi → blank + "Çok bloklu", none → blank). Later
+ * syncs update clean rows from server data and never overwrite a row the user
+ * has typed into (`touched`).
+ */
+function syncBulkBidBaseline() {
+  const g = state.game;
+  const bulk = state.bulkBid;
+  if (!bulk || !g.data) return;
+  const key = normGenId(state.bidForm.generatorId);
+  const server = bulkBaselineFromServer(key);
+  const rebind = !bulk.bound || normGenId(bulk.generatorId) !== key;
+  if (rebind) {
+    for (const h of HOURS) {
+      applyBulkBaselineRow(bulk, h, server[h], true);
+      bulk.touched[h] = false;
+      bulk.blurred[h] = false;
+    }
+    bulk.generatorId = key;
+    bulk.bound = true;
+    bulk.attempted = false;
+    bulk.generalError = null;
+    bulk.activeCell = null;
+  } else {
+    for (const h of HOURS) {
+      if (bulkBaselineEqual(bulk.baseline[h], server[h])) continue;
+      const overwrite = !bulk.touched[h];
+      applyBulkBaselineRow(bulk, h, server[h], overwrite);
+      if (overwrite) bulk.blurred[h] = false;
+    }
+  }
+  validateBulkBid();
+}
+
+/** Drop all table drafts/baseline so the next sync binds the (new) generator cleanly. */
+function discardBulkDrafts() {
+  const bulk = state.bulkBid;
+  for (const h of HOURS) {
+    bulk.rows[h] = { quantity_mw: '', price_eur_per_mwh: '' };
+    bulk.baseline[h] = { kind: 'none', bidId: null, blockCount: 0 };
+    bulk.touched[h] = false;
+    bulk.blurred[h] = false;
+  }
+  bulk.attempted = false;
+  bulk.generalError = null;
+  bulk.bound = false;
+  bulk.generatorId = null;
+  bulk.activeCell = null;
+}
+
+function hasBulkDrafts(bulk) {
+  for (const h of HOURS) {
+    const st = bulkRowState(bulk, h);
+    if (st === 'new' || st === 'changed' || st === 'replaced' || st === 'partial' || st === 'cleared') return true;
+  }
+  return false;
+}
+
+/** Generator select change: confirm before discarding table drafts (in either mode), then rebind baseline. */
+function onBidGeneratorChange(rawValue) {
+  if (state.bulkBid.pending) return;
+  const bf = state.bidForm;
+  const bulk = state.bulkBid;
+  const next = normGenId(rawValue);
+  const prev = normGenId(bf.generatorId);
+  if (next === prev) return;
+
+  const apply = () => {
+    bf.generatorId = next;
+    if (bulk.bound || bulk.generatorId !== null) discardBulkDrafts();
+    syncBulkBidBaseline();
+    if (bf.attempted) validateBidForm();
+    validateBulkBid();
+    renderApp();
+  };
+
+  if (hasBulkDrafts(bulk)) {
+    // Keep the select showing the still-active generator while the dialog is open.
+    const sel = document.getElementById('bid-generator');
+    if (sel) sel.value = prev === null ? '' : String(prev);
+    openConfirm({
+      title: t('confirm.bulkGenSwitch.title'),
+      tone: 'danger',
+      iconName: 'alert',
+      confirmLabel: t('confirm.bulkGenSwitch.confirm'),
+      cancelLabel: t('common.cancel'),
+      bodyHtml: `<p>${esc(t('confirm.bulkGenSwitch.body'))}</p>`,
+      onConfirm: async () => {
+        closeModal(true);
+        apply();
+      },
+    });
+    return;
+  }
+  apply();
+}
+
+function switchBidMode(mode) {
+  if (mode !== 'single' && mode !== 'table') return;
+  const bulk = state.bulkBid;
+  if (bulk.mode === mode) return;
+  if (bulk.pending) return;
+  bulk.mode = mode;
+  if (mode === 'table') syncBulkBidBaseline();
+  state.focusAfterRender = `bid-tab-${mode}`;
+  renderApp();
+}
+
+/** In-place DOM refresh for typing/blur/focus (no full re-render → focus and caret stay put). */
+function refreshBulkDom() {
+  if (state.route.name !== 'game' || !state.bulkBid || state.bulkBid.mode !== 'table') return;
+  const foot = bulkFooterPatch();
+  for (const h of HOURS) {
+    const p = bulkRowPatch(h);
+    const row = document.querySelector(`[data-bulk-row="${h}"]`);
+    if (row) {
+      row.setAttribute('data-state', p.state);
+      const th = row.querySelector('.bulk-hour-cell');
+      if (th) {
+        if (p.tip) th.setAttribute('title', p.tip);
+        else th.removeAttribute('title');
+      }
+    }
+    const slot = document.getElementById(`bulk-row-state-${h}`);
+    if (slot) {
+      slot.innerHTML = p.stateHtml;
+      slot.hidden = !p.stateHtml;
+    }
+    const qty = document.getElementById(`bulk-qty-${h}`);
+    if (qty) {
+      if (p.qtyInvalid) qty.setAttribute('aria-invalid', 'true');
+      else qty.removeAttribute('aria-invalid');
+      if (p.qtyDescribedBy) qty.setAttribute('aria-describedby', p.qtyDescribedBy);
+      else qty.removeAttribute('aria-describedby');
+    }
+    const qtyErr = document.getElementById(`bulk-qty-${h}-err`);
+    if (qtyErr) {
+      qtyErr.innerHTML = p.qtyErrorHtml;
+      qtyErr.hidden = !p.qtyErrorHtml;
+    }
+    const qtyWarn = document.getElementById(`bulk-qty-${h}-warn`);
+    if (qtyWarn) {
+      qtyWarn.innerHTML = p.warnHtml;
+      qtyWarn.hidden = !p.warnHtml;
+    }
+    const price = document.getElementById(`bulk-price-${h}`);
+    if (price) {
+      if (p.priceInvalid) price.setAttribute('aria-invalid', 'true');
+      else price.removeAttribute('aria-invalid');
+      if (p.priceDescribedBy) price.setAttribute('aria-describedby', p.priceDescribedBy);
+      else price.removeAttribute('aria-describedby');
+    }
+    const priceErr = document.getElementById(`bulk-price-${h}-err`);
+    if (priceErr) {
+      priceErr.innerHTML = p.priceErrorHtml;
+      priceErr.hidden = !p.priceErrorHtml;
+    }
+    const clearBtn = document.getElementById(`bulk-clear-${h}`);
+    if (clearBtn) clearBtn.disabled = p.clearDisabled || foot.toolbarLocked;
+  }
+  const totals = document.getElementById('bulk-totals');
+  if (totals) totals.innerHTML = foot.totalsHtml;
+  const changes = document.getElementById('bulk-changes');
+  if (changes) changes.innerHTML = foot.changesHtml;
+  const errbar = document.getElementById('bulk-errbar');
+  if (errbar) errbar.hidden = foot.errbarHidden;
+  const errbarText = document.getElementById('bulk-errbar-text');
+  if (errbarText) errbarText.textContent = foot.errbarText;
+  const save = document.getElementById('bulk-save');
+  if (save) {
+    save.disabled = foot.saveDisabled;
+    save.setAttribute('aria-label', foot.saveAria);
+  }
+  const saveLabel = document.getElementById('bulk-save-label');
+  if (saveLabel) saveLabel.textContent = foot.saveLabel;
+  const fillBtn = document.getElementById('bulk-fill-down');
+  if (fillBtn) {
+    fillBtn.disabled = foot.fillDownDisabled;
+    fillBtn.setAttribute('aria-label', foot.fillDownAria);
+    fillBtn.setAttribute('title', foot.fillDownAria);
+  }
+  const clearAll = document.getElementById('bulk-clear-all');
+  if (clearAll) clearAll.disabled = foot.clearAllDisabled;
+}
+
+/** Cell field ids: data-bulk-field is 'qty' | 'price'. */
+function bulkFieldId(hour, field) {
+  const h = Math.min(24, Math.max(1, hour));
+  return `bulk-${field === 'qty' || field === 'quantity_mw' ? 'qty' : 'price'}-${h}`;
+}
+
+function onBulkCellInput(el) {
+  const bulk = state.bulkBid;
+  if (bulk.pending) return;
+  const h = Number(el.getAttribute('data-bulk-hour'));
+  const field = el.getAttribute('data-bulk-field');
+  if (!Number.isInteger(h) || h < 1 || h > 24) return;
+  if (field !== 'qty' && field !== 'price') return;
+  if (!bulk.rows[h]) return;
+  bulk.rows[h][field === 'qty' ? 'quantity_mw' : 'price_eur_per_mwh'] = el.value;
+  bulk.touched[h] = true;
+  validateBulkBid();
+  refreshBulkDom();
+}
+
+/** Leaving a row (focusout) reveals its validation messages before the first save attempt. */
+function onBulkFocusOut(event) {
+  const el = event.target;
+  if (!(el instanceof HTMLElement) || !el.hasAttribute('data-bulk-field')) return;
+  const bulk = state.bulkBid;
+  if (bulk.pending || bulk.mode !== 'table') return;
+  const row = el.closest('[data-bulk-row]');
+  const next = event.relatedTarget;
+  if (next instanceof Element && row && typeof next.closest === 'function' && next.closest('[data-bulk-row]') === row) return;
+  const h = Number(el.getAttribute('data-bulk-hour'));
+  if (!Number.isInteger(h) || h < 1 || h > 24) return;
+  if (bulk.blurred[h]) return;
+  bulk.blurred[h] = true;
+  validateBulkBid();
+  refreshBulkDom();
+}
+
+/**
+ * Focusing a grid cell remembers it as the "anchor" (state.bulkBid.activeCell) for the
+ * Fill down toolbar button, selects its text so typing overwrites (spec §4.2) and keeps
+ * the Fill down button's enabled state / aria-label in sync.
+ */
+function onBulkCellFocus(event) {
+  const el = event.target;
+  if (!(el instanceof HTMLElement) || !el.hasAttribute('data-bulk-field')) return;
+  const h = Number(el.getAttribute('data-bulk-hour'));
+  const field = el.getAttribute('data-bulk-field');
+  if (!Number.isInteger(h) || h < 1 || h > 24 || (field !== 'qty' && field !== 'price')) return;
+  const bulk = state.bulkBid;
+  const prev = bulk.activeCell;
+  const changed = !prev || prev.hour !== h || prev.field !== field;
+  bulk.activeCell = { hour: h, field };
+  if (changed) refreshBulkDom();
+  try {
+    if (typeof el.select === 'function' && document.activeElement === el) el.select();
+  } catch (_err) {
+    /* ignore */
+  }
+}
+
+function moveBulkFocus(hour, field) {
+  const el = document.getElementById(bulkFieldId(hour, field));
+  if (!el || el.disabled) return;
+  try {
+    el.focus({ preventScroll: true });
+    if (typeof el.select === 'function') el.select();
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  } catch (_err) {
+    /* ignore */
+  }
+}
+
+/**
+ * Grid keyboard model (spec §4.2): tablist arrows/Home/End switch mode; ArrowUp/Down and
+ * Enter/Shift+Enter move within a column (clamped, text selected); Tab follows native DOM
+ * order qty → price → next row; Ctrl/Cmd+D fills down; Ctrl/Cmd+Enter saves. Enter is
+ * always prevented inside grid cells so it can never submit the form.
+ */
+function handleBulkKeydown(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return false;
+
+  // Mode tablist (APG tabs pattern): Home → first tab (single), End → last tab (table);
+  // ArrowLeft/Right move and activate the other tab (wrapping between the two).
+  if (target.getAttribute('role') === 'tab' && target.getAttribute('data-action') === 'bulk-mode') {
+    const key = event.key;
+    if (key === 'ArrowRight' || key === 'ArrowLeft' || key === 'Home' || key === 'End') {
+      event.preventDefault();
+      const current = target.getAttribute('data-mode') === 'table' ? 'table' : 'single';
+      let next;
+      if (key === 'Home') next = 'single';
+      else if (key === 'End') next = 'table';
+      else next = current === 'table' ? 'single' : 'table';
+      if (next !== current) switchBidMode(next);
+      return true;
+    }
+    return false;
+  }
+
+  const bulk = state.bulkBid;
+  const mod = (event.ctrlKey || event.metaKey) && !event.altKey;
+  const card = target.closest('.bid-form-card');
+
+  // Ctrl/Cmd+Enter saves from anywhere in the table-mode card (panel, toolbar, ticket, generator).
+  if (mod && event.key === 'Enter' && bulk && bulk.mode === 'table' && card) {
+    event.preventDefault();
+    if (!event.repeat && !bulk.pending) submitBulkBid();
+    return true;
+  }
+
+  const field = target.getAttribute('data-bulk-field');
+  if (!field || (field !== 'qty' && field !== 'price')) return false;
+  const h = Number(target.getAttribute('data-bulk-hour'));
+  if (!Number.isInteger(h) || h < 1 || h > 24) return false;
+  if (event.isComposing || event.keyCode === 229) return false;
+  if (bulk.pending) return false;
+
+  // Plain arrows only: modified arrows (selection extension, OS shortcuts) stay native.
+  if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    event.preventDefault();
+    moveBulkFocus(h + (event.key === 'ArrowDown' ? 1 : -1), field);
+    return true;
+  }
+  if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    moveBulkFocus(h + (event.shiftKey ? -1 : 1), field);
+    return true;
+  }
+  if ((event.key === 'd' || event.key === 'D') && mod && !event.shiftKey) {
+    event.preventDefault();
+    if (!event.repeat) onBulkFillDown({ fromHour: h, field, focusId: target.id });
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Fill down: copies the source row's two raw texts into hours h+1..24 (overwriting
+ * baselines and untouched multi-block rows, per contract), then validates. Empty source
+ * row → warn toast, no change. Overwritten untouched multi-block rows get an extra warn.
+ */
+function onBulkFillDown({ fromHour = null, field = null, focusId = null } = {}) {
+  const g = state.game;
+  const d = g.data;
+  const bulk = state.bulkBid;
+  if (!d || bulk.pending) return;
+  if (d.status !== 'in_progress') {
+    toast(d.status === 'completed' ? { key: 'toast.bidLockedDone' } : { key: 'toast.bidLockedSetup' }, 'warn');
+    return;
+  }
+  const anchor = bulk.activeCell;
+  const h = Number.isInteger(fromHour) ? fromHour : (anchor ? anchor.hour : null);
+  if (!Number.isInteger(h) || h < 1 || h > 24) return;
+  const src = bulk.rows[h];
+  if (!src) return;
+  const qRaw = String(src.quantity_mw ?? '').trim();
+  const pRaw = String(src.price_eur_per_mwh ?? '').trim();
+  if (qRaw === '' && pRaw === '') {
+    toast({ key: 'toast.bulkFillEmpty' }, 'warn');
+    return;
+  }
+  if (h >= 24) return;
+
+  let multiOverwritten = 0;
+  for (let t = h + 1; t <= 24; t += 1) {
+    if (bulkRowState(bulk, t) === 'multi') multiOverwritten += 1;
+    bulk.rows[t] = { quantity_mw: src.quantity_mw, price_eur_per_mwh: src.price_eur_per_mwh };
+    bulk.touched[t] = true;
+    bulk.blurred[t] = true;
+  }
+  validateBulkBid();
+  if (focusId) state.focusAfterRender = focusId;
+  else if (field) state.focusAfterRender = bulkFieldId(h, field);
+  renderApp();
+  toast({ key: 'toast.bulkFilled', params: { hour: pad2(h), from: pad2(h + 1), to: '24' } }, 'info');
+  if (multiOverwritten > 0) {
+    toast(
+      multiOverwritten === 1
+        ? { key: 'toast.bulkFillMultiOne' }
+        : { key: 'toast.bulkFillMulti', params: { count: multiOverwritten } },
+      'warn'
+    );
+  }
+}
+
+function onBulkClearRow(h) {
+  const g = state.game;
+  const d = g.data;
+  const bulk = state.bulkBid;
+  if (!d || bulk.pending) return;
+  if (d.status !== 'in_progress') {
+    toast(d.status === 'completed' ? { key: 'toast.bidLockedDone' } : { key: 'toast.bidLockedSetup' }, 'warn');
+    return;
+  }
+  if (!Number.isInteger(h) || h < 1 || h > 24 || !bulk.rows[h]) return;
+  const row = bulk.rows[h];
+  if (String(row.quantity_mw ?? '').trim() === '' && String(row.price_eur_per_mwh ?? '').trim() === '') return;
+  const hadSingleBaseline = !!(bulk.baseline[h] && bulk.baseline[h].kind === 'single');
+  bulk.rows[h] = { quantity_mw: '', price_eur_per_mwh: '' };
+  bulk.touched[h] = true;
+  bulk.blurred[h] = true;
+  validateBulkBid();
+  if (bulkFinePointer()) state.focusAfterRender = `bulk-qty-${h}`;
+  renderApp();
+  announceBulk(
+    hadSingleBaseline
+      ? { key: 'bulk.clearedRowCancelLive', params: { hour: pad2(h) } }
+      : { key: 'bulk.clearedRowLive', params: { hour: pad2(h) } }
+  );
+}
+
+function confirmBulkClearAll() {
+  const g = state.game;
+  const d = g.data;
+  const bulk = state.bulkBid;
+  if (!d || bulk.pending) return;
+  if (d.status !== 'in_progress') {
+    toast(d.status === 'completed' ? { key: 'toast.bidLockedDone' } : { key: 'toast.bidLockedSetup' }, 'warn');
+    return;
+  }
+  let singles = 0;
+  let anyText = false;
+  for (const h of HOURS) {
+    const r = bulk.rows[h] || { quantity_mw: '', price_eur_per_mwh: '' };
+    if (String(r.quantity_mw ?? '').trim() !== '' || String(r.price_eur_per_mwh ?? '').trim() !== '') anyText = true;
+    const kind = bulk.baseline[h] && bulk.baseline[h].kind;
+    if (kind === 'single') singles += 1;
+  }
+  if (!anyText && singles === 0) return;
+
+  const doClear = () => {
+    for (const h of HOURS) {
+      bulk.rows[h] = { quantity_mw: '', price_eur_per_mwh: '' };
+      bulk.touched[h] = true;
+      bulk.blurred[h] = false;
+    }
+    bulk.generalError = null;
+    validateBulkBid();
+    if (bulkFinePointer()) state.focusAfterRender = 'bulk-qty-1';
+    renderApp();
+    announceBulk({ key: 'bulk.clearedAllLive' });
+  };
+  const cancelNote = singles > 0
+    ? `<p class="muted">${esc(singles === 1 ? t('confirm.bulkClearAll.cancelNoteOne') : t('confirm.bulkClearAll.cancelNote', { count: singles }))}</p>`
+    : '';
+  openConfirm({
+    title: t('confirm.bulkClearAll.title'),
+    tone: 'danger',
+    iconName: 'trash',
+    confirmLabel: t('confirm.bulkClearAll.confirm'),
+    cancelLabel: t('common.cancel'),
+    bodyHtml: `<p>${esc(t('confirm.bulkClearAll.body'))}</p>${cancelNote}`,
+    onConfirm: async () => {
+      closeModal(true);
+      doClear();
+    },
+  });
+}
+
+/** "Go to first error" in the error strip: reveal all errors and focus the first invalid cell. */
+function onBulkFirstError() {
+  const bulk = state.bulkBid;
+  if (!bulk || bulk.pending) return;
+  bulk.attempted = true;
+  const res = validateBulkBid();
+  refreshBulkDom();
+  focusFirst(bulkErrorFocusIds(res));
+}
+
+/** Tolerant pasted-hour parser: "1".."24", "01", "1:00", "01:00", "Saat 01", "Hour 7". */
+function parsePastedHour(raw) {
+  let s = String(raw ?? '').trim();
+  if (!s) return null;
+  s = s.replace(/:00(?::00)?$/, '').trim();
+  const m = /^(?:saat|hour)?\s*0*(\d{1,2})$/i.exec(s);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 && n <= 24 ? n : null;
+}
+
+/**
+ * Parse clipboard text into a grid of trimmed string cells.
+ *  - TSV (any tab present) is authoritative.
+ *  - Semicolon rows split when every line has one (never a decimal mark).
+ *  - Comma rows split only when quote-free, every line has a comma and the same
+ *    field count ≥ 2, and the split is not ambiguous with Turkish decimals
+ *    (two plain decimal columns like "45,5" fall back to single-column fill).
+ *  - Everything else is a single-column vertical fill.
+ */
+function parseBulkPaste(text) {
+  const normalized = String(text ?? '').replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+  // Drop Excel's trailing/leading blank separator lines, but keep delimiter-only
+  // lines ("\t", ";") — they represent intentionally empty pasted cells.
+  const isSeparator = (l) => l.trim() === '' && !l.includes('\t') && !l.includes(';');
+  while (lines.length && isSeparator(lines[lines.length - 1])) lines.pop();
+  while (lines.length && isSeparator(lines[0])) lines.shift();
+  if (!lines.length) return null;
+  const hasTab = lines.some((l) => l.includes('\t'));
+  if (hasTab) {
+    return { grid: lines.map((l) => l.split('\t').map((c) => c.trim())) };
+  }
+  const allSemi = lines.every((l) => l.includes(';'));
+  if (allSemi) {
+    return { grid: lines.map((l) => l.split(';').map((c) => c.trim())) };
+  }
+  if (!/["']/.test(text) && lines.every((l) => l.includes(','))) {
+    const split = lines.map((l) => l.split(',').map((c) => c.trim()));
+    if (lines.length > 1) {
+      const counts = new Set(split.map((r) => r.length));
+      const fieldCount = split[0].length;
+      const trDecimalRe = /^[+-]?\d+,\d+$/;
+      const allTrDecimals = lines.every((l) => trDecimalRe.test(l.trim()));
+      const uniform = counts.size === 1 && fieldCount >= 2;
+      if (uniform && !(fieldCount === 2 && allTrDecimals)) return { grid: split };
+    } else {
+      // Single-line comma row: accept only unambiguous splits.
+      //  - 3 fields with a valid hour token (hour-first), e.g. "5,45,62" / "Saat 05,45,62";
+      //  - 2 fields where at least one is a dot decimal or non-numeric ("45.5,62", "45,62.5", "45,x"),
+      //    so the comma cannot be read as a Turkish decimal mark.
+      //  - "45,62" stays a single decimal cell.
+      const fields = split[0];
+      if (fields.length === 3 && parsePastedHour(fields[0]) !== null) return { grid: split };
+      if (fields.length === 2) {
+        const hasDotDecimal = fields.some((c) => /^[+-]?\d+\.\d+$/.test(c));
+        const hasNonNumeric = fields.some((c) => c !== '' && !/^[+-]?\d+(?:[.,]\d+)?$/.test(c));
+        if (hasDotDecimal || hasNonNumeric) return { grid: split };
+      }
+    }
+  }
+  return { grid: lines.map((l) => [l.trim()]) };
+}
+
+/**
+ * Paste from Excel / Google Sheets (spec §4.3):
+ *  1 col  → focused column, from the focused hour down (clamped at 24)
+ *  2 cols → qty + price from the focused hour down, regardless of focused column
+ *  3 cols → hour-first; unknown hours skipped (warn); duplicates: last wins
+ *  >3 cols → nothing written + warning toast
+ * Blank cells overwrite (clear) target cells; raw text never lands in an input.
+ */
+function onBulkPaste(event) {
+  const el = event.target;
+  if (!(el instanceof HTMLElement) || !el.hasAttribute('data-bulk-field')) return;
+  const bulk = state.bulkBid;
+  if (bulk.pending) return;
+  const clip = event.clipboardData || window.clipboardData;
+  if (!clip || typeof clip.getData !== 'function') return;
+  const text = clip.getData('text/plain');
+  if (text === null || text === undefined || String(text) === '') return;
+  const parsed = parseBulkPaste(String(text));
+  if (!parsed || !parsed.grid.length) return;
+  event.preventDefault();
+  const d = state.game.data;
+  if (!d || d.status !== 'in_progress') return;
+
+  const grid = parsed.grid;
+  const field = el.getAttribute('data-bulk-field');
+  const startHour = Number(el.getAttribute('data-bulk-hour'));
+  if (!Number.isInteger(startHour) || startHour < 1 || startHour > 24) return;
+  let cols = 0;
+  for (const r of grid) cols = Math.max(cols, r.length);
+  if (cols > 3) {
+    toast({ key: 'toast.bulkPasteTooManyCols' }, 'warn');
+    return;
+  }
+
+  const writes = [];
+  let skipped = 0;
+  let trimmed = 0;
+  let first = null;
+  const rowKey = field === 'qty' ? 'quantity_mw' : 'price_eur_per_mwh';
+
+  if (cols <= 1) {
+    grid.forEach((r, i) => {
+      const h = startHour + i;
+      if (h > 24) {
+        trimmed += 1;
+        return;
+      }
+      const w = { hour: h };
+      w[rowKey] = r[0] ?? '';
+      writes.push(w);
+      if (!first) first = { hour: h, field };
+    });
+  } else if (cols === 2) {
+    grid.forEach((r, i) => {
+      const h = startHour + i;
+      if (h > 24) {
+        trimmed += 1;
+        return;
+      }
+      writes.push({ hour: h, quantity_mw: r[0] ?? '', price_eur_per_mwh: r[1] ?? '' });
+      if (!first) first = { hour: h, field: 'qty' };
+    });
+  } else {
+    // 3 columns: hour-first; remaining two columns are qty + price.
+    for (const r of grid) {
+      const h = parsePastedHour(r[0]);
+      if (h === null) {
+        skipped += 1;
+        continue;
+      }
+      writes.push({ hour: h, quantity_mw: r[1] ?? '', price_eur_per_mwh: r[2] ?? '' });
+      if (!first) first = { hour: h, field: 'qty' };
+    }
+  }
+
+  if (!writes.length) {
+    if (skipped > 0) toast({ key: 'toast.bulkPasteBadHour', params: { count: skipped } }, 'warn');
+    else if (trimmed > 0) toast({ key: 'toast.bulkPasteOverflow', params: { count: trimmed } }, 'warn');
+    return;
+  }
+  for (const w of writes) {
+    if (w.quantity_mw !== undefined) bulk.rows[w.hour].quantity_mw = w.quantity_mw;
+    if (w.price_eur_per_mwh !== undefined) bulk.rows[w.hour].price_eur_per_mwh = w.price_eur_per_mwh;
+    bulk.touched[w.hour] = true;
+    bulk.blurred[w.hour] = true;
+  }
+  validateBulkBid();
+  if (first) state.focusAfterRender = bulkFieldId(first.hour, first.field);
+  renderApp();
+  const pastedCount = writes.length;
+  toast(
+    pastedCount === 1 ? { key: 'toast.bulkPastedOne' } : { key: 'toast.bulkPasted', params: { count: pastedCount } },
+    'info'
+  );
+  if (skipped > 0) toast({ key: 'toast.bulkPasteBadHour', params: { count: skipped } }, 'warn');
+  if (trimmed > 0) toast({ key: 'toast.bulkPasteOverflow', params: { count: trimmed } }, 'warn');
+}
+
+/** After a successful bulk save: baseline becomes the just-saved state, dirty markers clear. */
+function applyBulkPayloadToBaseline(payload) {
+  const bulk = state.bulkBid;
+  for (const h of HOURS) {
+    bulk.touched[h] = false;
+    bulk.blurred[h] = false;
+  }
+  for (const r of payload.rows) {
+    const h = Number(r.delivery_hour);
+    const b = Array.isArray(r.blocks) ? r.blocks[0] : null;
+    if (!Number.isInteger(h) || h < 1 || h > 24 || !b) continue;
+    const q = num(b.quantity_mw);
+    const p = num(b.price_eur_per_mwh);
+    if (q === null || p === null) continue;
+    bulk.baseline[h] = { kind: 'single', bidId: null, blockCount: 1, quantity_mw: q, price_eur_per_mwh: p };
+    bulk.rows[h] = { quantity_mw: numberToBidInput(q), price_eur_per_mwh: numberToBidInput(p) };
+  }
+  for (const hRaw of payload.cancel_hours) {
+    const h = Number(hRaw);
+    if (!Number.isInteger(h) || h < 1 || h > 24) continue;
+    bulk.baseline[h] = { kind: 'none', bidId: null, blockCount: 0 };
+    bulk.rows[h] = { quantity_mw: '', price_eur_per_mwh: '' };
+  }
+  validateBulkBid();
+}
+
+async function submitBulkBid() {
+  const g = state.game;
+  const d = g.data;
+  const bulk = state.bulkBid;
+  if (!d || bulk.pending) return;
+  if (d.status !== 'in_progress') {
+    toast(d.status === 'completed' ? { key: 'toast.bidLockedDone' } : { key: 'toast.bidLockedSetup' }, 'warn');
+    return;
+  }
+  if (!g.joined) return;
+  bulk.attempted = true;
+  bulk.generalError = null;
+  const result = validateBulkBid();
+  if (!result.valid) {
+    renderApp();
+    focusFirst(bulkErrorFocusIds(result));
+    return;
+  }
+  if (!result.payload) {
+    refreshBulkDom();
+    toast({ key: 'bulk.changesNone' }, 'info');
+    return;
+  }
+  const payload = result.payload;
+  bulk.pending = true;
+  renderApp();
+  try {
+    const res = await api.bulkSubmit(payload);
+    if (!stillOnGame(g.id)) {
+      bulk.pending = false;
+      return;
+    }
+    const savedCount = res && Number.isFinite(Number(res.saved_count)) ? Number(res.saved_count) : payload.rows.length;
+    const cancelledCount = res && Number.isFinite(Number(res.cancelled_count)) ? Number(res.cancelled_count) : payload.cancel_hours.length;
+    bulk.pending = false;
+    bulk.attempted = false;
+    bulk.generalError = null;
+    applyBulkPayloadToBaseline(payload);
+    // Success toast: "24 saat kaydedildi, 2 saat iptal edildi" (parts re-translate on language switch).
+    toast(() => {
+      const parts = [];
+      if (savedCount === 1) parts.push(t('toast.bulkSavedOne'));
+      else if (savedCount > 0) parts.push(t('toast.bulkSaved', { count: savedCount }));
+      if (cancelledCount === 1) parts.push(t('toast.bulkCancelledOne'));
+      else if (cancelledCount > 0) parts.push(t('toast.bulkCancelled', { count: cancelledCount }));
+      return parts.join(', ');
+    }, 'success');
+    // Reload silently: active bids, table baseline and the bid book all refresh; stays in table mode.
+    if (stillOnGame(g.id)) await loadGame(g.id, { silent: true });
+    else renderApp();
+  } catch (err) {
+    bulk.pending = false;
+    if (isAuthError(err)) return;
+    // Preserve all typed values; localized server/client error banner at the top of the form.
+    bulk.generalError = errorMessage(err, 'err.bulk.saveFailed');
+    renderApp();
+    const card = document.querySelector('.bid-form-card');
+    if (card && typeof card.scrollIntoView === 'function') {
+      try {
+        card.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+      } catch (_err) {
+        /* ignore */
+      }
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1521,6 +2515,24 @@ function handleClick(event) {
     case 'bid-cancel':
       confirmCancelBid(Number(target.getAttribute('data-bid-id')));
       break;
+    case 'bulk-mode':
+      switchBidMode(target.getAttribute('data-mode'));
+      break;
+    case 'bulk-fill-down':
+      onBulkFillDown();
+      break;
+    case 'bulk-clear-row':
+      onBulkClearRow(Number(target.getAttribute('data-hour')));
+      break;
+    case 'bulk-clear-all':
+      confirmBulkClearAll();
+      break;
+    case 'bulk-save':
+      submitBulkBid();
+      break;
+    case 'bulk-first-error':
+      onBulkFirstError();
+      break;
     case 'toggle-bid-history':
       state.game.showHistory = !state.game.showHistory;
       renderApp();
@@ -1549,6 +2561,10 @@ function handleSubmit(event) {
       submitJoinGame();
       break;
     case 'bid':
+      // Shared form: in table mode never save from a submit event — Enter on the shared
+      // generator select (implicit submission through the hidden #bid-submit) must not
+      // persist the table; only the Save button or Ctrl/Cmd+Enter do (contract §2.5.1).
+      if (state.bulkBid && state.bulkBid.mode === 'table') return;
       submitBid();
       break;
     default:
@@ -1559,6 +2575,10 @@ function handleSubmit(event) {
 function handleInput(event) {
   const el = event.target;
   if (!(el instanceof HTMLElement)) return;
+  if (el.hasAttribute('data-bulk-field')) {
+    onBulkCellInput(el);
+    return;
+  }
   const path = el.getAttribute('data-bind');
   if (!path) return;
   if (el.tagName === 'SELECT') return; // selects are handled on 'change'
@@ -1572,14 +2592,16 @@ function handleInput(event) {
 function handleChange(event) {
   const el = event.target;
   if (!(el instanceof HTMLElement)) return;
+  const mode = el.getAttribute('data-change');
+  if (mode === 'bid-generator') {
+    // Shared generator selector: confirms before discarding Daily Table drafts.
+    if (el.tagName === 'SELECT') onBidGeneratorChange(el.value);
+    return;
+  }
   const path = el.getAttribute('data-bind');
   if (!path) return;
   setByPath(state, path, el.value);
-  const mode = el.getAttribute('data-change');
   if (mode === 'rerender') {
-    renderApp();
-  } else if (mode === 'bid-generator') {
-    if (state.bidForm.attempted) validateBidForm();
     renderApp();
   } else if (mode === 'leaderboard') {
     if (!SORT_VALUES.includes(state.game.sortBy)) state.game.sortBy = 'cash_balance';
@@ -1588,7 +2610,8 @@ function handleChange(event) {
 }
 
 function handleKeydown(event) {
-  handleModalKeydown(event);
+  if (handleModalKeydown(event)) return;
+  handleBulkKeydown(event);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1606,6 +2629,9 @@ function boot() {
   document.addEventListener('input', handleInput);
   document.addEventListener('change', handleChange);
   document.addEventListener('keydown', handleKeydown);
+  document.addEventListener('focusin', onBulkCellFocus);
+  document.addEventListener('focusout', onBulkFocusOut);
+  document.addEventListener('paste', onBulkPaste);
   document.addEventListener('visibilitychange', handleVisibility);
   handleRoute();
   if (state.session) verifySession();
