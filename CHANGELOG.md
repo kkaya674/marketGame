@@ -5,6 +5,44 @@ All notable changes to the Electricity Market Simulation Game project will be do
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+#### Daily bulk bid entry — "Günlük Tablo" / "Daily Table" (TES-80)
+- **Bulk bid endpoint** — `POST /api/v1/market/bids/bulk` accepts up to 24 delivery-hour rows
+  (including multi-block rows, 1–10 blocks each) plus explicit `cancel_hours`, validates every
+  row with the existing single-bid rules first, and saves/cancels in one atomic transaction
+  (rollback on any failure). Stable 400 error messages, same auth/ownership/turn isolation as
+  single bid submission; no database schema change or migration.
+- **Daily Table UI** — a `Günlük Tablo / Daily Table` tab beside the existing single-hour bid
+  form: 24-row order-blotter table (Hour | Quantity MW | Price €/MWh | clear row) with sticky
+  header, hour column and summary/save bar. Active single-block bids are prefilled; multi-block
+  rows are flagged `Çok bloklu / Multi-block` and left untouched unless explicitly replaced.
+  Row states: Active, Changed, New, Multi-block, Cancel, Error; unsaved drafts survive polling,
+  language switches and silent game reloads, and row state reconciles from server data.
+- **Spreadsheet workflows** — Excel/Google Sheets paste (2-column qty+price, 3-column
+  hour-first, 1-column; TSV, semicolon, unambiguous comma; blanks clear cells; 4+ columns and
+  unknown hours warn), arrow/Enter/Shift+Enter/Tab grid navigation without implicit submit,
+  `Ctrl/Cmd+D` or **Fill down**, **Clear row** (empty single-block baseline flows into
+  `cancel_hours`), **Clear all** with confirmation, `Ctrl/Cmd+Enter` save, live per-cell
+  validation (required pairs, min/max, capacity hard error, availability soft warning) and
+  localized server error banner that preserves inputs.
+- **Bilingual TR/EN** — all new labels, tooltips, toasts, validation and backend bulk error
+  translations in `frontend/static/i18n.js`; responsive 390 px layout with no horizontal page
+  overflow and 44 px touch controls on mobile.
+- **Tests** — `tests/routes/test_bulk_bids.py` + service transaction tests (bulk contract
+  scenarios 1–14, rollback, isolation, OpenAPI/422), plus frontend i18n assertions and
+  dependency-free checks (`check-i18n.mjs`, `test-i18n.mjs`).
+
+### Planned
+
+- Market clearing algorithm
+- Network power flow solver
+- Advanced financial instruments
+- AI-based optimization
+- Performance analytics dashboards
+
 ## [0.2.0] - 2026-02-24
 
 ### Added
@@ -246,16 +284,4 @@ The foundation (v0.1.0) is complete with full authentication, basic game managem
 ### Contributors
 
 - Development Team
-
----
-
-## [Unreleased]
-
-### Planned
-
-- Market clearing algorithm
-- Network power flow solver
-- Advanced financial instruments
-- AI-based optimization
-- Performance analytics dashboards
 
